@@ -614,6 +614,77 @@ export class OrdersRepository {
     return shipment;
   }
 
+  /** Upserts manual shipment record and advances order stage to 'handed_to_courier' / 'shipped' */
+  static async upsertShipment(orderId: string, payload: {
+    courier: string;
+    awb: string;
+    tracking_url?: string;
+  }) {
+    // 1. Advance order stage to 'handed_to_courier' first so enforce_shipment_eligibility trigger passes
+    const { error: stageErr } = await db
+      .from("orders")
+      .update({ stage: "handed_to_courier", updated_at: new Date().toISOString() })
+      .eq("id", orderId);
+    if (stageErr) {
+      // In case DB uses 'shipped' instead of 'handed_to_courier'
+      await db
+        .from("orders")
+        .update({ stage: "shipped", updated_at: new Date().toISOString() })
+        .eq("id", orderId);
+    }
+
+    // 2. Check if a shipment already exists for this order
+    const { data: existing } = await db
+      .from("shipments")
+      .select("id")
+      .eq("order_id", orderId)
+      .maybeSingle();
+
+    let shipmentData: any;
+    if (existing && existing.id) {
+      const { data: updated, error: updateErr } = await db
+        .from("shipments")
+        .update({
+          courier: payload.courier,
+          awb: payload.awb,
+          tracking_url: payload.tracking_url ?? null,
+          status: "shipped",
+          handed_over_at: new Date().toISOString(),
+        })
+        .eq("id", existing.id)
+        .select()
+        .single();
+      if (updateErr) throw updateErr;
+      shipmentData = updated;
+    } else {
+      const { data: inserted, error: insertErr } = await db
+        .from("shipments")
+        .insert({
+          order_id: orderId,
+          courier: payload.courier,
+          awb: payload.awb,
+          service: "Standard Delivery",
+          tracking_url: payload.tracking_url ?? null,
+          handed_over_at: new Date().toISOString(),
+          status: "shipped",
+        })
+        .select()
+        .single();
+      if (insertErr) throw insertErr;
+      shipmentData = inserted;
+    }
+
+    // 3. Record stage event
+    await db.from("order_stage_events").insert({
+      order_id: orderId,
+      stage: "handed_to_courier",
+      changed_by: null,
+      created_at: new Date().toISOString(),
+    }).maybeSingle();
+
+    return shipmentData;
+  }
+
   /**
    * Returns the current active shipment for an order.
    * Used for idempotency check before calling Blue Dart (spec §20, §72).

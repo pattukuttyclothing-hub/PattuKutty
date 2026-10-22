@@ -149,14 +149,13 @@ ordersRouter.patch("/admin/orders/:id/stage", requireAuth, requireAdmin, async (
   } catch (err) { next(err); }
 });
 
-// Admin: Create Blue Dart shipment (backend calls Blue Dart — no AWB in request body)
-// spec §9: admin triggers, backend obtains AWB from Blue Dart, persists, returns AWB
+// Admin: Create or update shipment tracking (manual entry for ST Courier, Professional, India Post, etc.)
 ordersRouter.post("/admin/orders/:id/shipments", requireAuth, requireAdmin, async (req, res, next) => {
   try {
     const adminId = (req as unknown as { user: { id: string } }).user.id;
-    const data = await OrdersService.createBlueDartShipment(p(req.params.id), adminId);
-    const status = data.alreadyExists ? 200 : 201;
-    res.status(status).json({ success: true, data });
+    const { courier, awb, trackingUrl } = req.body as { courier?: string; awb?: string; trackingUrl?: string };
+    const data = await OrdersService.createManualShipment(p(req.params.id), adminId, { courier, awb, trackingUrl });
+    res.status(200).json({ success: true, data });
   } catch (err) { next(err); }
 });
 

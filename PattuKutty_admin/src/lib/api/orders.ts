@@ -111,14 +111,16 @@ export async function updateOrderStage(id: string, stage: OrderStage): Promise<A
 }
 
 /**
- * Creates a Blue Dart shipment via backend.
- * No AWB in request body — backend calls Blue Dart and returns the generated AWB.
- * spec §9: backend-only, credentials never exposed to frontend.
+ * Creates or updates shipment tracking on the backend.
+ * Supports manual entry of courier partner (ST Courier, Professional, India Post, etc.) and AWB.
  */
-export async function enterShipment(orderId: string): Promise<BlueDartShipmentResult> {
+export async function enterShipment(
+  orderId: string,
+  payload?: { courier?: string; awb: string; trackingUrl?: string }
+): Promise<BlueDartShipmentResult> {
   return apiFetch<BlueDartShipmentResult>(`/admin/orders/${orderId}/shipments`, {
     method: "POST",
-    body: JSON.stringify({}), // no payload — backend generates AWB
+    body: JSON.stringify(payload ?? {}),
   });
 }
 

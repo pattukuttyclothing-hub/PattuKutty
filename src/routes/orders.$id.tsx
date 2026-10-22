@@ -427,7 +427,8 @@ function OrderTrackingPage() {
   const currentStep = stepFor(order.status, steps);
   const isShipped = order.status === "shipped" || order.status === "in-transit" || order.status === "out-for-delivery" || order.status === "delivered";
   const effectiveAwb = liveTracking?.awb || order.awb;
-  const effectiveTrackingUrl = liveTracking?.shipment?.trackingUrl || order.trackingUrl || (effectiveAwb ? blueDartTrackingUrl(effectiveAwb) : undefined);
+  const effectiveCourier = liveTracking?.shipment?.courier || (order as any).shipment?.courier || (order as any).courier || "ST Courier";
+  const effectiveTrackingUrl = liveTracking?.shipment?.trackingUrl || order.trackingUrl || (order as any).tracking_url || (effectiveAwb ? `https://stcourier.com/track/` : undefined);
   const displayScans = (liveTracking?.scans && liveTracking.scans.length > 0) ? liveTracking.scans : order.scans;
 
   const copyPaymentRef = () => {
@@ -540,50 +541,60 @@ function OrderTrackingPage() {
               </div>
             </div>
 
-            {/* Blue Dart Courier Card — ONLY shown for doorstep orders when shipped/AWB present */}
+            {/* Courier Dispatch & Tracking Card — ONLY shown for doorstep orders when shipped/AWB present */}
             {!isPickup && (isShipped || effectiveAwb) ? (
-              <div className="rounded-3xl border border-blue-500/30 bg-blue-500/5 p-6 shadow-soft space-y-4">
+              <div className="rounded-3xl border border-primary/25 bg-secondary/20 p-6 shadow-soft space-y-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <Truck className="h-5 w-5 text-blue-600" />
-                    <h2 className="font-display text-lg font-semibold text-foreground">BlueDart Courier Tracking</h2>
+                    <Truck className="h-5 w-5 text-primary" />
+                    <h2 className="font-display text-lg font-semibold text-foreground">Shipment Tracking</h2>
                   </div>
-                  <span className="rounded-full bg-blue-600/10 px-3 py-1 text-xs font-semibold text-blue-600">
-                    Live Courier
+                  <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
+                    {effectiveCourier}
                   </span>
                 </div>
 
                 {liveTracking?.statusDescription ? (
-                  <div className="rounded-2xl border border-blue-500/20 bg-blue-50/50 p-3.5 text-xs text-blue-900">
+                  <div className="rounded-2xl border border-primary/20 bg-secondary/50 p-3.5 text-xs text-foreground">
                     <span className="font-semibold">Tracking Status: </span>
                     {liveTracking.statusDescription}
-                  </div>
-                ) : !liveTracking && !trackingLoading && effectiveAwb ? (
-                  <div className="rounded-2xl border border-amber-500/20 bg-amber-50/50 p-3.5 text-xs text-amber-900">
-                    <span className="font-semibold">Live Status Sync Delayed: </span>
-                    Direct BlueDart courier tracking link active below.
                   </div>
                 ) : null}
 
                 <div className="grid gap-3 sm:grid-cols-2 rounded-2xl bg-card p-4">
                   <div>
-                    <p className="text-[0.65rem] tracking-[0.1em] text-muted-foreground uppercase">Courier Partner</p>
-                    <p className="text-sm font-semibold text-foreground">{courier.name} ({courier.service})</p>
+                    <p className="text-[0.65rem] tracking-[0.1em] text-muted-foreground uppercase">Delivery Partner</p>
+                    <p className="text-sm font-semibold text-foreground">{effectiveCourier}</p>
                   </div>
                   <div>
-                    <p className="text-[0.65rem] tracking-[0.1em] text-muted-foreground uppercase">AWB Tracking Number</p>
-                    <p className="font-mono text-sm font-semibold text-foreground">{effectiveAwb || "Pending pickup"}</p>
+                    <p className="text-[0.65rem] tracking-[0.1em] text-muted-foreground uppercase">Tracking / AWB Number</p>
+                    <div className="flex items-center gap-2 mt-0.5">
+                      <p className="font-mono text-sm font-semibold text-foreground">{effectiveAwb || "Pending handover"}</p>
+                      {effectiveAwb ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(effectiveAwb);
+                            toast.success("Tracking number copied!");
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md bg-secondary px-2 py-0.5 text-[0.68rem] font-medium text-foreground hover:bg-secondary/80 transition"
+                          title="Copy tracking number"
+                        >
+                          <Copy className="h-3 w-3" /> Copy
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
 
-                {effectiveAwb ? (
+                {effectiveTrackingUrl ? (
                   <a
                     href={effectiveTrackingUrl}
                     target="_blank"
-                    rel="noopener"
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-blue-600 py-3.5 text-sm font-semibold text-white shadow-soft transition-transform hover:scale-[1.01]"
+                    rel="noopener noreferrer"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-primary py-3.5 text-sm font-semibold text-primary-foreground shadow-soft transition-transform hover:scale-[1.01]"
                   >
-                    <ExternalLink className="h-4 w-4" /> Track Parcel on BlueDart Website
+                    <ExternalLink className="h-4 w-4" /> Track on {effectiveCourier} Portal
                   </a>
                 ) : null}
               </div>

@@ -213,7 +213,7 @@ export function isValidAwb(awb: string | null | undefined): boolean {
   if (!awb || typeof awb !== "string") return false;
   const trimmed = awb.trim();
   if (trimmed === "" || trimmed === "null" || trimmed === "undefined") return false;
-  if (trimmed.length < 4 || trimmed.length > 50) return false;
+  if (trimmed.length < 3 || trimmed.length > 60) return false;
   return true;
 }
 

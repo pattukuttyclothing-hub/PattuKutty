@@ -1255,9 +1255,78 @@ export class OrdersService {
   }
 
   /**
-   * Legacy manual shipment creation (fallback when Blue Dart not configured).
-   * Kept for backwards compatibility and test environments.
-   * spec §66: development fallback only — production must use createBlueDartShipment.
+   * Universal manual shipment creation.
+   * Allows admin to specify any courier partner (ST Courier, Professional Courier, India Post, etc.)
+   * and manual AWB/tracking number.
+   */
+  static async createManualShipment(
+    orderId: string,
+    adminId: string,
+    payload: { courier?: string; awb?: string; trackingUrl?: string }
+  ): Promise<Record<string, unknown>> {
+    const rawAwb = payload.awb ? String(payload.awb).trim() : "";
+    if (!rawAwb || !isValidAwb(rawAwb)) {
+      const err = new Error("Invalid tracking / AWB number. Please enter a valid tracking number (3–60 characters).") as Error & { statusCode: number };
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const { data: order, error: orderErr } = await db
+      .from("orders")
+      .select("id, stage, fulfilment_type, shipping_address")
+      .eq("id", orderId)
+      .single();
+
+    if (orderErr || !order) {
+      const err = new Error("Order not found.") as Error & { statusCode: number };
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (order.fulfilment_type === "pickup") {
+      const err = new Error("This is a Store Pickup order; courier shipment is not applicable.") as Error & { statusCode: number };
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const courier = (payload.courier && payload.courier.trim()) || "ST Courier";
+    let trackingUrl = payload.trackingUrl?.trim();
+    if (!trackingUrl) {
+      const lower = courier.toLowerCase();
+      if (lower.includes("st courier") || lower.includes("stcourier")) {
+        trackingUrl = `https://stcourier.com/track/`;
+      } else if (lower.includes("professional")) {
+        trackingUrl = `https://www.tpcindia.com/`;
+      } else if (lower.includes("india post") || lower.includes("speed post")) {
+        trackingUrl = `https://www.indiapost.gov.in/`;
+      } else if (lower.includes("blue dart") || lower.includes("bluedart")) {
+        trackingUrl = `https://www.bluedart.com/tracking?handler=tnt&action=awbquery&awb=${encodeURIComponent(rawAwb)}`;
+      } else if (lower.includes("dtdc")) {
+        trackingUrl = `https://www.dtdc.in/tracking.asp`;
+      } else {
+        trackingUrl = `https://stcourier.com/track/`;
+      }
+    }
+
+    const shipment = await OrdersRepository.upsertShipment(orderId, {
+      courier,
+      awb: rawAwb,
+      tracking_url: trackingUrl,
+    });
+
+    return {
+      success: true,
+      orderId,
+      awb: rawAwb,
+      courier,
+      trackingUrl,
+      shipment,
+      message: `Shipment tracking saved successfully with ${courier}.`,
+    };
+  }
+
+  /**
+   * Manual shipment creation fallback.
    */
   static async createShipmentAdmin(orderId: string, payload: {
     courier: string;
@@ -1265,13 +1334,6 @@ export class OrdersService {
     service?: string;
     expected_date?: string;
   }) {
-    if (env.NODE_ENV === "production") {
-      const err = new Error(
-        "Manual AWB entry is disabled in production. Use the Blue Dart backend integration."
-      ) as Error & { statusCode: number };
-      err.statusCode = 403;
-      throw err;
-    }
     return await OrdersRepository.createShipment(orderId, payload);
   }
 

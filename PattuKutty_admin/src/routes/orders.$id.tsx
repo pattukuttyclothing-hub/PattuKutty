@@ -323,9 +323,9 @@ function OrderDetail() {
 
           <PaymentCard order={o} />
 
-          {/* Blue Dart Tracking & Pickup — only for doorstep orders that have been shipped */}
+          {/* Courier Tracking & Dispatch — only for doorstep orders that have been shipped */}
           {isDoorstep && isShippedOrBeyond && o.shipment ? (
-            <BlueDartCard
+            <ShipmentDetailsCard
               orderId={o.id}
               shipment={o.shipment}
               onUpdateShipment={(updated) =>
@@ -504,218 +504,177 @@ function PaymentCard({ order: o }: { order: AdminOrder }) {
   );
 }
 
-/** Blue Dart tracking & pickup management card */
-function BlueDartCard({
+/** Universal courier shipment details & editing card */
+function ShipmentDetailsCard({
   orderId,
   shipment,
   onUpdateShipment,
 }: {
   orderId: string;
-  shipment: NonNullable<AdminOrder["shipment"]> & {
-    pickup_token?: string;
-    pickup_date?: string;
-    pickup_time?: string;
-    pickup_registration_status?: string;
-  };
+  shipment: NonNullable<AdminOrder["shipment"]>;
   onUpdateShipment: (updated: any) => void;
 }) {
-  const [pickupModalOpen, setPickupModalOpen] = useState(false);
-  const [cancelModalOpen, setCancelModalOpen] = useState(false);
-  const [scansOpen, setScansOpen] = useState(false);
-  const [scans, setScans] = useState<LiveScanEvent[]>([]);
-  const [scansLoading, setScansLoading] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [courier, setCourier] = useState(shipment.partner || "ST Courier");
+  const [awb, setAwb] = useState(shipment.awb || "");
+  const [trackingUrl, setTrackingUrl] = useState(shipment.trackingUrl || "");
+  const [saving, setSaving] = useState(false);
 
-  const isRegistered = shipment.pickup_registration_status === "registered" && Boolean(shipment.pickup_token);
-  const isCancelled = shipment.pickup_registration_status === "cancelled";
-  const hasAwb = Boolean(shipment.awb);
+  const courierPresets = ["ST Courier", "Professional Courier", "India Post", "Blue Dart", "DTDC"];
 
-  const toggleScans = async () => {
-    if (!scansOpen && scans.length === 0) {
-      setScansLoading(true);
-      try {
-        const rows = await fetchShipmentScansAdmin(orderId);
-        setScans(rows);
-      } catch (err) {
-        toast.error("Failed to load live shipment scans");
-      } finally {
-        setScansLoading(false);
-      }
+  const handleSelectCourier = (name: string) => {
+    setCourier(name);
+    const lower = name.toLowerCase();
+    if (lower.includes("st courier")) setTrackingUrl("https://stcourier.com/track/");
+    else if (lower.includes("professional")) setTrackingUrl("https://www.tpcindia.com/");
+    else if (lower.includes("india post")) setTrackingUrl("https://www.indiapost.gov.in/");
+    else if (lower.includes("blue dart")) setTrackingUrl(`https://www.bluedart.com/tracking?handler=tnt&action=awbquery&awb=${encodeURIComponent(awb)}`);
+    else if (lower.includes("dtdc")) setTrackingUrl("https://www.dtdc.in/tracking.asp");
+  };
+
+  const handleSaveEdit = async () => {
+    if (!awb.trim() || awb.trim().length < 3) {
+      toast.error("Please enter a valid tracking/AWB number (at least 3 characters).");
+      return;
     }
-    setScansOpen(!scansOpen);
+    setSaving(true);
+    try {
+      const res = await enterShipment(orderId, {
+        courier: courier.trim(),
+        awb: awb.trim(),
+        ...(trackingUrl.trim() ? { trackingUrl: trackingUrl.trim() } : {}),
+      });
+      onUpdateShipment({
+        partner: res.courier,
+        awb: res.awb,
+        trackingUrl: res.trackingUrl,
+      });
+      setEditing(false);
+      toast.success("Tracking information updated successfully!");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update tracking details");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <section className="space-y-3 rounded-3xl border border-blue-500/25 bg-blue-500/5 p-5 shadow-soft">
-      <h2 className="inline-flex items-center gap-2 font-display text-lg font-semibold">
-        <Truck className="h-5 w-5 text-blue-600" /> Blue Dart Shipment & Pickup
-      </h2>
-      <div className="rounded-2xl bg-card p-4 space-y-2">
-        <Row label="Courier Partner" value={shipment.partner} />
-        <div className="flex items-center justify-between text-xs py-0.5">
-          <span className="text-muted-foreground">AWB Number</span>
-          <span className="font-mono font-semibold text-foreground inline-flex items-center gap-1.5">
-            {shipment.awb || "Not generated"}
-            {shipment.awb ? <CopyButton text={shipment.awb} title="Copy AWB Number" /> : null}
-          </span>
-        </div>
-        {shipment.handedOverAt ? (
-          <Row label="Handed Over" value={fmtDateTime(shipment.handedOverAt)} />
+    <section className="space-y-3 rounded-3xl border border-primary/25 bg-secondary/30 p-5 shadow-soft">
+      <div className="flex items-center justify-between">
+        <h2 className="inline-flex items-center gap-2 font-display text-lg font-semibold text-foreground">
+          <Truck className="h-5 w-5 text-primary" /> Courier Dispatch & Tracking
+        </h2>
+        {!editing ? (
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-3 py-1 text-xs font-semibold text-foreground hover:bg-secondary transition"
+          >
+            Edit Tracking
+          </button>
         ) : null}
       </div>
 
-      {/* Pickup Registration Status & Action Card */}
-      <div className="rounded-2xl bg-card p-4 space-y-2">
-        <p className="text-xs font-semibold text-foreground flex items-center justify-between">
-          <span>Courier Pickup Status</span>
-        </p>
-
-        {isRegistered ? (
-          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-800 space-y-2">
-            <div className="flex items-center justify-between font-semibold">
-              <span className="inline-flex items-center gap-1.5 text-emerald-700">
-                <Check className="h-4 w-4 text-emerald-600" /> Pickup Scheduled
-              </span>
-              <span className="font-mono text-[0.7rem] bg-emerald-200/60 px-2 py-0.5 rounded-md inline-flex items-center gap-1">
-                Token #{shipment.pickup_token}
-                {shipment.pickup_token ? <CopyButton text={shipment.pickup_token} title="Copy Pickup Token" /> : null}
+      {!editing ? (
+        <div className="space-y-3">
+          <div className="rounded-2xl bg-card p-4 space-y-2.5">
+            <Row label="Courier Partner" value={shipment.partner || "ST Courier"} />
+            <div className="flex items-center justify-between text-xs py-0.5">
+              <span className="text-muted-foreground">Tracking / AWB Number</span>
+              <span className="font-mono font-semibold text-foreground inline-flex items-center gap-1.5">
+                {shipment.awb || "Not entered"}
+                {shipment.awb ? <CopyButton text={shipment.awb} title="Copy AWB Number" /> : null}
               </span>
             </div>
-            {shipment.pickup_date ? (
-              <p className="text-emerald-700 text-[0.72rem]">
-                Scheduled for {shipment.pickup_date} {shipment.pickup_time ? `at ${shipment.pickup_time}` : ""}
-              </p>
+            {shipment.handedOverAt ? (
+              <Row label="Dispatched On" value={fmtDateTime(shipment.handedOverAt)} />
             ) : null}
-
-            <div className="pt-1.5 flex justify-end border-t border-emerald-500/20">
-              {shipment.pickup_token ? (
-                <button
-                  type="button"
-                  onClick={() => setCancelModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white/90 px-2.5 py-1 text-[0.7rem] font-semibold text-red-600 hover:bg-red-50 transition shadow-2xs"
-                >
-                  <XCircle className="h-3.5 w-3.5" /> Cancel Scheduled Pickup
-                </button>
-              ) : (
-                <span className="text-[0.68rem] text-red-600 font-medium italic">
-                  No active pickup token registered
-                </span>
-              )}
-            </div>
           </div>
-        ) : (
-          <div className="space-y-2">
-            {isCancelled ? (
-              <div className="mb-2 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800 flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full bg-amber-500 shrink-0" />
-                <span>Previous pickup was cancelled. You can schedule a fresh pickup below.</span>
-              </div>
-            ) : null}
 
-            {hasAwb ? (
-              <button
-                type="button"
-                onClick={() => setPickupModalOpen(true)}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white shadow-soft transition-colors hover:bg-amber-700"
-              >
-                <Truck className="h-4 w-4" /> Schedule Blue Dart Pickup
-              </button>
-            ) : (
-              <div className="space-y-1">
-                <button
-                  type="button"
-                  disabled
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-muted px-4 py-2.5 text-xs font-semibold text-muted-foreground cursor-not-allowed"
-                >
-                  <Truck className="h-4 w-4" /> Schedule Blue Dart Pickup
-                </button>
-                <p className="text-[0.68rem] text-muted-foreground text-center">
-                  Generate a Blue Dart Waybill (AWB) first before scheduling pickup.
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Live Courier Scans Collapsible Drawer */}
-      {hasAwb ? (
-        <div className="rounded-2xl border border-blue-500/20 bg-card p-3">
-          <button
-            type="button"
-            onClick={toggleScans}
-            className="inline-flex w-full items-center justify-between text-xs font-semibold text-foreground"
-          >
-            <span className="inline-flex items-center gap-2 text-blue-700">
-              <Truck className="h-4 w-4 text-blue-600" /> Live Courier Scans ({scans.length})
-            </span>
-            <span className="text-[0.7rem] text-blue-600 font-medium">
-              {scansLoading ? "Loading..." : scansOpen ? "Hide Scans" : "View Scans"}
-            </span>
-          </button>
-
-          {scansOpen ? (
-            <div className="mt-3 space-y-2 border-t border-border pt-3 animate-in fade-in duration-200">
-              {scansLoading ? (
-                <div className="flex items-center justify-center py-4 text-xs text-muted-foreground gap-2">
-                  <Loader2 className="h-4 w-4 animate-spin text-blue-600" /> Fetching live Blue Dart scan logs...
-                </div>
-              ) : scans.length > 0 ? (
-                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                  {scans.map((s, idx) => (
-                    <div key={idx} className="rounded-xl bg-secondary/50 p-2.5 text-[0.72rem] space-y-0.5 border border-border/40">
-                      <div className="flex items-center justify-between font-semibold">
-                        <span className="text-foreground">{s.status}</span>
-                        <span className="text-[0.65rem] text-muted-foreground font-mono">{fmtDateTime(s.at)}</span>
-                      </div>
-                      {s.detail ? <p className="text-muted-foreground">{s.detail}</p> : null}
-                      {s.location ? <p className="text-blue-600 font-medium text-[0.65rem]">{s.location}</p> : null}
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="py-3 text-center text-xs text-muted-foreground">
-                  No scan events recorded yet by Blue Dart hub.
-                </p>
-              )}
-            </div>
+          {shipment.trackingUrl ? (
+            <a
+              href={shipment.trackingUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-soft transition hover:opacity-95"
+            >
+              <ExternalLink className="h-4 w-4" /> Track Parcel on {shipment.partner || "Courier"} Portal
+            </a>
           ) : null}
         </div>
-      ) : null}
+      ) : (
+        <div className="rounded-2xl bg-card p-4 space-y-3 border border-border">
+          <div>
+            <label className="block text-xs font-semibold text-foreground mb-1">Courier Partner</label>
+            <div className="flex flex-wrap gap-1.5 mb-2">
+              {courierPresets.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => handleSelectCourier(c)}
+                  className={`rounded-full px-2.5 py-1 text-xs font-medium border transition ${
+                    courier === c ? "bg-primary text-primary-foreground border-primary" : "bg-card text-foreground border-border hover:bg-secondary"
+                  }`}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              value={courier}
+              onChange={(e) => setCourier(e.target.value)}
+              placeholder="Courier name (e.g. ST Courier)"
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs"
+            />
+          </div>
 
-      {shipment.trackingUrl ? (
-        <a
-          href={shipment.trackingUrl}
-          target="_blank"
-          rel="noopener font-semibold"
-          className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-blue-600 px-6 py-3 text-sm font-semibold text-white shadow-soft transition-colors hover:bg-blue-700"
-        >
-          <ExternalLink className="h-4 w-4" /> Check Delivery Status on Blue Dart
-        </a>
-      ) : null}
+          <div>
+            <label className="block text-xs font-semibold text-foreground mb-1">AWB / Tracking Number *</label>
+            <input
+              type="text"
+              value={awb}
+              onChange={(e) => setAwb(e.target.value)}
+              placeholder="e.g. ST9876543210"
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-mono font-semibold"
+            />
+          </div>
 
-      {/* Pickup Registration Modal */}
-      <ShipmentPickupModal
-        isOpen={pickupModalOpen}
-        onClose={() => setPickupModalOpen(false)}
-        orderId={orderId}
-        awb={shipment.awb}
-        onSuccess={onUpdateShipment}
-      />
+          <div>
+            <label className="block text-xs font-semibold text-foreground mb-1">Tracking URL (Optional)</label>
+            <input
+              type="text"
+              value={trackingUrl}
+              onChange={(e) => setTrackingUrl(e.target.value)}
+              placeholder="https://..."
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs"
+            />
+          </div>
 
-      {/* Pickup Cancellation Modal */}
-      <ShipmentPickupCancelModal
-        isOpen={cancelModalOpen}
-        onClose={() => setCancelModalOpen(false)}
-        orderId={orderId}
-        pickupToken={shipment.pickup_token || ""}
-        pickupDate={shipment.pickup_date}
-        onSuccess={onUpdateShipment}
-      />
+          <div className="flex gap-2 pt-1">
+            <button
+              type="button"
+              onClick={handleSaveEdit}
+              disabled={saving}
+              className="flex-1 rounded-xl bg-primary py-2 text-xs font-semibold text-primary-foreground shadow-soft hover:opacity-95 disabled:opacity-60"
+            >
+              {saving ? "Saving..." : "Save Changes"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditing(false)}
+              className="rounded-xl border border-border bg-card px-4 py-2 text-xs font-medium text-foreground hover:bg-secondary"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
 
-/** Progress stepper with Blue Dart backend shipment creation */
+/** Progress stepper with manual courier shipment creation */
 function ProgressSection({
   order: o,
   stages,
@@ -736,31 +695,56 @@ function ProgressSection({
   const { saveOrder } = useAdmin();
   const [shipmentLoading, setShipmentLoading] = useState(false);
   const [shipmentError, setShipmentError] = useState<string | null>(null);
+  const [courier, setCourier] = useState<string>("ST Courier");
+  const [awb, setAwb] = useState<string>("");
+  const [trackingUrl, setTrackingUrl] = useState<string>("https://stcourier.com/track/");
+
+  const courierPresets = ["ST Courier", "Professional Courier", "India Post", "Blue Dart", "DTDC"];
+
+  const handleSelectCourier = (name: string) => {
+    setCourier(name);
+    const lower = name.toLowerCase();
+    if (lower.includes("st courier")) setTrackingUrl("https://stcourier.com/track/");
+    else if (lower.includes("professional")) setTrackingUrl("https://www.tpcindia.com/");
+    else if (lower.includes("india post")) setTrackingUrl("https://www.indiapost.gov.in/");
+    else if (lower.includes("blue dart")) setTrackingUrl(`https://www.bluedart.com/tracking?handler=tnt&action=awbquery&awb=${encodeURIComponent(awb)}`);
+    else if (lower.includes("dtdc")) setTrackingUrl("https://www.dtdc.in/tracking.asp");
+  };
 
   /**
-   * Calls backend to create Blue Dart shipment.
-   * Backend generates AWB — nothing sent from frontend.
-   * spec §9, §24: never fake success, never send AWB from admin UI.
+   * Calls backend to save manual courier tracking and advance stage to handed_to_courier.
    */
   const handleCreateShipment = async () => {
-    if (shipmentLoading) return; // prevent double-click
+    if (shipmentLoading) return;
+    const cleanAwb = awb.trim();
+    if (!cleanAwb || cleanAwb.length < 3) {
+      const msg = "Please enter a valid tracking / AWB number (at least 3 characters).";
+      setShipmentError(msg);
+      toast.error(msg);
+      return;
+    }
+
     setShipmentLoading(true);
     setShipmentError(null);
     try {
-      const result = await enterShipment(o.id);
-      // Update local store with backend-generated shipment data
+      const result = await enterShipment(o.id, {
+        courier: courier.trim() || "ST Courier",
+        awb: cleanAwb,
+        ...(trackingUrl.trim() ? { trackingUrl: trackingUrl.trim() } : {}),
+      });
+
       saveOrder(o.id, {
         stage: "shipped" as OrderStage,
         shipment: {
-          partner: result.courier ?? "Blue Dart",
-          awb: result.awb,
-          trackingUrl: result.trackingUrl,
+          partner: result.courier ?? courier,
+          awb: result.awb ?? cleanAwb,
+          trackingUrl: result.trackingUrl ?? trackingUrl,
           handedOverAt: new Date().toISOString(),
         },
       });
-      toast.success(`Shipment created. AWB: ${result.awb}. Customer now sees \"Handed to Delivery Partner\".`);
+      toast.success(`Dispatched with ${result.courier ?? courier}. AWB: ${result.awb ?? cleanAwb}`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Shipment creation failed. Please try again.";
+      const msg = err instanceof Error ? err.message : "Shipment dispatch failed. Please try again.";
       setShipmentError(msg);
       toast.error(msg);
     } finally {
@@ -814,12 +798,12 @@ function ProgressSection({
         })}
       </ol>
 
-      {/* Blue Dart backend shipment — no AWB input; backend generates (spec §9) */}
+      {/* Manual Courier Fulfillment Box — shown when order has finished packing */}
       {isReadyToShip ? (
-        <div className="rounded-2xl border border-blue-500/25 bg-blue-500/5 p-4 space-y-2">
+        <div className="rounded-2xl border border-primary/25 bg-secondary/30 p-4 space-y-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
-            <p className="text-xs font-semibold text-blue-600">
-              Create Blue Dart Shipment
+            <p className="text-xs font-semibold text-primary inline-flex items-center gap-1.5">
+              <Truck className="h-4 w-4" /> Courier Dispatch Details
             </p>
             <span
               className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
@@ -833,10 +817,61 @@ function ProgressSection({
                 : "Mode: Prepaid (Collect ₹0)"}
             </span>
           </div>
-          <p className="text-[0.68rem] text-muted-foreground">
-            Clicking below calls Blue Dart from the backend and generates an AWB number automatically.
-            The order will be marked as "Handed to Delivery Partner" only after Blue Dart confirms.
-          </p>
+
+          <div>
+            <label className="block text-xs font-semibold text-foreground mb-1.5">Select Courier Partner</label>
+            <div className="flex flex-wrap gap-1.5 mb-2">
+              {courierPresets.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => handleSelectCourier(c)}
+                  className={`rounded-full px-2.5 py-1 text-xs font-medium border transition ${
+                    courier === c ? "bg-primary text-primary-foreground border-primary" : "bg-card text-foreground border-border hover:bg-secondary"
+                  }`}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              value={courier}
+              onChange={(e) => setCourier(e.target.value)}
+              placeholder="Or type courier name..."
+              className="w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-foreground mb-1">
+              Tracking / AWB Number <span className="text-destructive">*</span>
+            </label>
+            <input
+              type="text"
+              value={awb}
+              onChange={(e) => {
+                setAwb(e.target.value);
+                setShipmentError(null);
+              }}
+              placeholder="Enter AWB / Consignment number (e.g. ST12345678)"
+              className="w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-mono font-semibold text-foreground placeholder:text-muted-foreground placeholder:font-normal"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-foreground mb-1">
+              Tracking Portal Link <span className="text-[0.65rem] text-muted-foreground font-normal">(Auto-filled / Optional)</span>
+            </label>
+            <input
+              type="text"
+              value={trackingUrl}
+              onChange={(e) => setTrackingUrl(e.target.value)}
+              placeholder="https://..."
+              className="w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground"
+            />
+          </div>
+
           {shipmentError ? (
             <p className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-700">
               {shipmentError}
@@ -855,7 +890,7 @@ function ProgressSection({
           {shipmentLoading ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
-              Creating Blue Dart shipment…
+              Saving tracking & marking as dispatched…
             </>
           ) : stageLoading ? (
             <>
@@ -863,7 +898,7 @@ function ProgressSection({
               Updating stage…
             </>
           ) : (
-            isReadyToShip ? "Create Shipment & Mark as Handed Over" : `Mark as "${next.label}"`
+            isReadyToShip ? "Mark as Handed Over & Save Tracking" : `Mark as "${next.label}"`
           )}
         </button>
       ) : (
