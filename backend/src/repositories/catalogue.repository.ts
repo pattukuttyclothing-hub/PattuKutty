@@ -685,8 +685,12 @@ export class CatalogueRepository {
       "salwar-readymade-top": "salwar-readymade",
       "readymade": "salwar-readymade",
       "salwar-readymade": "salwar-readymade",
+      "material": "salwar-materials",
       "materials": "salwar-materials",
+      "salwar-material": "salwar-materials",
       "salwar-materials": "salwar-materials",
+      "dress-material": "salwar-materials",
+      "dress-materials": "salwar-materials",
       "pattu-pudavai": "pattu-pudavai",
       "pattu-paavadai": "pattu-pudavai",
       "half-saree-classic": "half-saree-classic",
@@ -959,7 +963,16 @@ export class CatalogueRepository {
       }
       if (productPayload.isActive !== undefined) updateData.is_active = Boolean(productPayload.isActive);
       if (catUuid) updateData.category_id = catUuid;
-      if (subUuid) updateData.sub_category_id = subUuid;
+      if (subUuid) {
+        updateData.sub_category_id = subUuid;
+      } else if (
+        productPayload.subCategoryId === "" ||
+        productPayload.sub === "" ||
+        productPayload.subCategoryId === null ||
+        productPayload.sub === null
+      ) {
+        updateData.sub_category_id = null;
+      }
       updateData.updated_at = new Date().toISOString();
 
       if (this.isUUID(productId)) {
@@ -1185,13 +1198,16 @@ export class CatalogueRepository {
         // Category-driven default size seeding
         const catSlug = String(payload.category_id || payload.category || "");
         const subSlug = String(payload.sub_category_id || payload.sub || "");
-const isSaree = catSlug === "sarees";
+        const isSaree = catSlug === "sarees";
+        const isSalwarMaterial =
+          (catSlug === "salwar" || catSlug === "salwars" || catSlug === "salwar-materials") &&
+          (subSlug === "salwar-materials" || subSlug === "salwar-material" || subSlug === "materials" || subSlug === "material" || subSlug.includes("material"));
         const isBlouse = catSlug === "blouses" || catSlug === "blouse";
         const isPattuPaavadai = subSlug === "pattu-pudavai" || subSlug === "pattu-paavadai";
         const isHalfSareeOrLehenga = catSlug === "half-saree" && !isPattuPaavadai;
 
         let defaultSizes: string[];
-        if (isSaree) {
+        if (isSaree || isSalwarMaterial) {
           defaultSizes = ["Standard"];
         } else if (isBlouse) {
           defaultSizes = ["32", "34", "36", "38", "40", "42"];
@@ -1473,10 +1489,19 @@ const isSaree = catSlug === "sarees";
         await db.from("reels").update(updateData).eq("id", id);
       }
 
-      const productId = payload.productId || payload.product_id;
-      if (productId && typeof productId === "string") {
-        await this.tagProductsToReel(id, [productId]);
+      if ("productId" in payload || "product_id" in payload) {
+        const rawPid = payload.productId !== undefined ? payload.productId : payload.product_id;
+        const productId = typeof rawPid === "string" ? rawPid.trim() : null;
+        if (productId) {
+          await this.tagProductsToReel(id, [productId]);
+        } else {
+          // Untag product completely from reel
+          await this.tagProductsToReel(id, []);
+        }
       }
+
+
+
 
       return { id, ...updateData };
     } catch (err) {

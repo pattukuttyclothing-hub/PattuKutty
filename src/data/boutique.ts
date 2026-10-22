@@ -30,6 +30,9 @@ export const storeInfo = {
   instagram: "@pattu.kutty",
   address: "463, Bharathiyar Road, Pappanaicken Palayam, Coimbatore – 641037",
   area: "Gandhipuram, Coimbatore",
+  mapUrl: "https://maps.app.goo.gl/sMeKczDah8m2FeWs9",
+  mapEmbedUrl:
+    "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3916.3022301151864!2d76.97664481062407!3d11.01593568910247!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x3ba859cf0d52ac45%3A0x1e09ad67b8c4cba7!2sPattuKutty%20Clothing!5e0!3m2!1sen!2sin!4v1792470702025!5m2!1sen!2sin",
   hours: [
     { day: "Monday – Saturday", time: "9:30 AM – 8:30 PM" },
     { day: "Sunday", time: "10:00 AM – 2:00 PM" },
@@ -271,6 +274,13 @@ export const findSub = (categoryId: string, subId: string): SubCategory | undefi
       if (child) return child;
     }
   }
+  const cleanSub = (subId || "").toLowerCase().trim();
+  if (cleanSub === "materials" || cleanSub === "material" || cleanSub === "salwar-material" || cleanSub === "salwar-materials" || cleanSub === "dress-materials" || cleanSub === "dress-material") {
+    return cat.subs.find((s) => s.id === "salwar-materials");
+  }
+  if (cleanSub === "readymade" || cleanSub === "readymade-top" || cleanSub === "readymade-kurthi") {
+    return cat.subs.find((s) => s.id === "salwar-readymade");
+  }
   return undefined;
 };
 
@@ -338,6 +348,8 @@ export function isFrocksCategory(categoryId?: string): boolean {
   return categoryId === "frocks";
 }
 
+export const salwarMaterialSizes = ["Standard"];
+
 export function isSalwarReadymadeCategory(categoryId?: string, subId?: string): boolean {
   const cleanCat = (categoryId || "").toLowerCase().trim();
   const cleanSub = (subId || "").toLowerCase().trim();
@@ -347,8 +359,24 @@ export function isSalwarReadymadeCategory(categoryId?: string, subId?: string): 
   );
 }
 
+export function isSalwarMaterialCategory(categoryId?: string, subId?: string): boolean {
+  const cleanCat = (categoryId || "").toLowerCase().trim();
+  const cleanSub = (subId || "").toLowerCase().trim();
+  if (cleanCat === "salwar-materials" || cleanCat === "salwar-material") return true;
+  const isSalwar = cleanCat === "salwar" || cleanCat === "salwars" || cleanCat === "churidhar";
+  const isMaterialSub =
+    cleanSub === "salwar-materials" ||
+    cleanSub === "salwar-material" ||
+    cleanSub === "materials" ||
+    cleanSub === "material" ||
+    cleanSub === "dress-materials" ||
+    cleanSub === "dress-material" ||
+    cleanSub.includes("material");
+  return isSalwar && isMaterialSub;
+}
+
 export function getSizesForCategory(categoryId?: string, subId?: string): string[] {
-  if (isSareeCategory(categoryId, subId)) {
+  if (isSareeCategory(categoryId, subId) || isSalwarMaterialCategory(categoryId, subId)) {
     return sareeSizes;
   }
   if (categoryId && isBlouseCategory(categoryId)) {
