@@ -647,8 +647,8 @@ export class CatalogueRepository {
   private static async fetchProductColoursMap(
     productIds: string[],
     onlyActive = false
-  ): Promise<Map<string, Array<{ id?: string; name: string; hex: string; imageUrl: string | null; isActive: boolean; sortOrder: number }>>> {
-    const map = new Map<string, Array<{ id?: string; name: string; hex: string; imageUrl: string | null; isActive: boolean; sortOrder: number }>>();
+  ): Promise<Map<string, Array<{ id?: string; name: string; hex: string; imageUrl: string | null; sizes?: Array<{ size: string; available: boolean; stockQty?: number }>; isActive: boolean; sortOrder: number }>>> {
+    const map = new Map<string, Array<{ id?: string; name: string; hex: string; imageUrl: string | null; sizes?: Array<{ size: string; available: boolean; stockQty?: number }>; isActive: boolean; sortOrder: number }>>();
     if (!productIds.length) return map;
     try {
       let query = db
@@ -664,11 +664,29 @@ export class CatalogueRepository {
       for (const row of data) {
         const pid = String(row.product_id);
         const list = map.get(pid) ?? [];
+        let parsedSizes: Array<{ size: string; available: boolean; stockQty?: number }> | undefined = undefined;
+        if (row.sizes) {
+          try {
+            const rawArr = Array.isArray(row.sizes) ? row.sizes : JSON.parse(typeof row.sizes === "string" ? row.sizes : "[]");
+            if (Array.isArray(rawArr)) {
+              parsedSizes = rawArr
+                .filter((s: unknown) => s && typeof s === "object" && typeof (s as Record<string, unknown>).size === "string")
+                .map((s: Record<string, unknown>) => ({
+                  size: String(s.size),
+                  available: s.available !== false,
+                  stockQty: typeof s.stockQty === "number" ? s.stockQty : typeof s.stock === "number" ? s.stock : undefined,
+                }));
+            }
+          } catch {
+            parsedSizes = [];
+          }
+        }
         list.push({
           id: row.id,
           name: String(row.name),
           hex: String(row.hex || "#C9A227"),
           imageUrl: row.image_url ? String(row.image_url) : null,
+          sizes: parsedSizes,
           isActive: row.is_active !== false,
           sortOrder: Number(row.sort_order ?? 0),
         });
@@ -681,7 +699,7 @@ export class CatalogueRepository {
   }
 
   private static async syncProductColours(productId: string, rawColours: unknown[]) {
-    const deduped = new Map<string, { name: string; hex: string; image_url: string | null; is_active: boolean; sort_order: number }>();
+    const deduped = new Map<string, { name: string; hex: string; image_url: string | null; sizes: Array<{ size: string; available: boolean; stockQty?: number }>; is_active: boolean; sort_order: number }>();
     rawColours.forEach((raw, idx) => {
       if (!raw || typeof raw !== "object") return;
       const c = raw as Record<string, unknown>;
@@ -691,10 +709,20 @@ export class CatalogueRepository {
       if (deduped.has(key)) return;
       const rawUrl = c.imageUrl !== undefined ? c.imageUrl : c.image_url;
       const imageUrl = typeof rawUrl === "string" && rawUrl.trim() && !rawUrl.startsWith("data:") ? rawUrl.trim() : null;
+      const rawSizes = Array.isArray(c.sizes) ? c.sizes : [];
+      const sizes = rawSizes
+        .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object" && typeof (s as Record<string, unknown>).size === "string"))
+        .map((s) => ({
+          size: String(s.size).trim(),
+          available: s.available !== false,
+          stockQty: typeof s.stockQty === "number" && Number.isFinite(s.stockQty) ? Math.max(0, Math.floor(s.stockQty)) : undefined,
+        }))
+        .filter((s) => s.size.length > 0);
       deduped.set(key, {
         name,
         hex: this.normalizeHex(c.hex),
         image_url: imageUrl,
+        sizes,
         is_active: c.isActive !== false && c.is_active !== false,
         sort_order: idx,
       });

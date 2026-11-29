@@ -119,6 +119,7 @@ function ProductEditor() {
   const [colourSearch, setColourSearch] = useState("");
   const [showColourSearch, setShowColourSearch] = useState(false);
   const [customColourHex, setCustomColourHex] = useState("#C9A227");
+  const [expandedColourSizes, setExpandedColourSizes] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     let active = true;
@@ -527,6 +528,7 @@ function ProductEditor() {
       name: cleanName,
       hex: /^#[0-9a-fA-F]{6}$/.test(hex) ? hex.toUpperCase() : "#C9A227",
       imageUrl: null,
+      sizes: [],
       isActive: true,
       sortOrder: currentColours.length,
     };
@@ -557,6 +559,66 @@ function ProductEditor() {
         c.name.toLowerCase() === name.toLowerCase() ? { ...c, imageUrl: null } : c
       ),
     });
+  };
+
+  const updateColourSizesList = (colourName: string, nextSizes: NonNullable<ProductColour["sizes"]>) => {
+    set({
+      colours: currentColours.map((c) =>
+        c.name.toLowerCase() === colourName.toLowerCase() ? { ...c, sizes: nextSizes } : c
+      ),
+    });
+  };
+
+  const toggleColourCustomSizes = (colourName: string, enable: boolean) => {
+    if (!enable) {
+      updateColourSizesList(colourName, []);
+      return;
+    }
+    const seeded = currentVariants.length > 0
+      ? currentVariants.map((v) => ({ ...v }))
+      : getPermittedSizesForCategory(draft.category, draft.sub).slice(0, 5).map((sz) => ({
+          size: sz,
+          available: true,
+          stockQty: 1,
+        }));
+    updateColourSizesList(colourName, seeded);
+    setExpandedColourSizes((prev) => ({ ...prev, [colourName.toLowerCase()]: true }));
+  };
+
+  const toggleColourSizeOption = (colourName: string, sz: SizeOption) => {
+    const col = currentColours.find((c) => c.name.toLowerCase() === colourName.toLowerCase());
+    const existing = col?.sizes ?? [];
+    const has = existing.some((v) => v.size === sz);
+    const next = has
+      ? existing.filter((v) => v.size !== sz)
+      : [...existing, { size: sz, available: true, stockQty: 1 }];
+    updateColourSizesList(colourName, next);
+  };
+
+  const updateColourSizeStock = (colourName: string, sz: SizeOption, qty: number) => {
+    const col = currentColours.find((c) => c.name.toLowerCase() === colourName.toLowerCase());
+    const existing = col?.sizes ?? [];
+    const safeQty = Number.isNaN(qty) ? 0 : Math.max(0, qty);
+    const has = existing.some((v) => v.size === sz);
+    const next = has
+      ? existing.map((v) => (v.size === sz ? { ...v, stockQty: safeQty, available: safeQty > 0 } : v))
+      : [...existing, { size: sz, available: safeQty > 0, stockQty: safeQty }];
+    updateColourSizesList(colourName, next);
+  };
+
+  const toggleColourSizeAvail = (colourName: string, sz: SizeOption) => {
+    const col = currentColours.find((c) => c.name.toLowerCase() === colourName.toLowerCase());
+    const existing = col?.sizes ?? [];
+    const next = existing.map((v) => {
+      if (v.size !== sz) return v;
+      const nextAvail = !v.available;
+      return {
+        ...v,
+        available: nextAvail,
+        stockQty: nextAvail ? (v.stockQty && v.stockQty > 0 ? v.stockQty : 1) : 0,
+      };
+    });
+    updateColourSizesList(colourName, next);
   };
 
   const save = async () => {
@@ -725,9 +787,9 @@ function ProductEditor() {
         }
       />
 
-      <div className="mx-auto grid max-w-7xl gap-8 px-4 py-8 sm:px-6 md:grid-cols-2 lg:gap-10 lg:py-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
+      <div className="mx-auto grid max-w-7xl items-start gap-8 px-4 py-8 sm:px-6 md:grid-cols-2 lg:gap-10 lg:py-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
         {/* ---------------------------------------------------------- left */}
-        <div>
+        <div className="md:sticky md:top-6 md:self-start md:max-h-[calc(100vh-3rem)] md:overflow-y-auto no-scrollbar p-0.5">
           <ProductGallery images={currentImages} alt={draft.name} />
 
           <div className="mt-5 rounded-3xl border border-border bg-card p-5 shadow-soft">
@@ -1126,6 +1188,419 @@ function ProductEditor() {
                   </Field>
                 );
               })}
+
+              {/* Colour Availability — positioned right after Sub-Category */}
+              <div className="space-y-4 rounded-2xl border border-border bg-secondary/25 p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <span className="block text-[0.7rem] font-semibold tracking-[0.1em] text-muted-foreground uppercase">
+                      Colour Availability
+                    </span>
+                    <span className="mt-0.5 block text-sm font-semibold text-foreground">
+                      {draft.hasColourVariants ? "Colour Variants: ON" : "Colour Variants: OFF"}
+                    </span>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      {draft.hasColourVariants
+                        ? "Add colours with optional colour photos and optional per-colour size stock."
+                        : "Turn on to add colour variants, optional photos, and per-colour size availability."}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-label="Toggle colour availability"
+                    aria-checked={Boolean(draft.hasColourVariants)}
+                    onClick={() => set({ hasColourVariants: !draft.hasColourVariants })}
+                    className={`relative inline-flex h-7 w-14 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                      draft.hasColourVariants ? "bg-emerald-600" : "bg-muted-foreground/30"
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                        draft.hasColourVariants ? "translate-x-7" : "translate-x-0"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {draft.hasColourVariants ? (
+                  <div className="space-y-4 border-t border-border/60 pt-4">
+                    {/* Hidden file input for optional colour-related image upload */}
+                    <input
+                      id="colourImageUploadInput"
+                      name="colourImageUploadInput"
+                      ref={colourFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      disabled={uploading}
+                      className="hidden"
+                      onChange={(e) => {
+                        handleColourFileSelected(e.target.files);
+                        e.currentTarget.value = "";
+                      }}
+                    />
+
+                    {/* Colour search bar + "+" icon button */}
+                    <div className="space-y-2">
+                      <span className="block text-[0.7rem] font-semibold tracking-[0.1em] text-muted-foreground uppercase">
+                        Add & Search Colours
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <div className="relative flex-1">
+                          <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                          <input
+                            id="colourSearchInput"
+                            name="colourSearchInput"
+                            type="text"
+                            value={colourSearch}
+                            onFocus={() => setShowColourSearch(true)}
+                            onChange={(e) => {
+                              setColourSearch(e.target.value);
+                              setShowColourSearch(true);
+                            }}
+                            placeholder="Search colour (e.g. Rani Pink, Emerald) or type new..."
+                            className="input pl-10"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          title="Search or add colour"
+                          aria-label="Search or add colour"
+                          onClick={() => {
+                            const q = colourSearch.trim();
+                            if (q && !exactColourMatch) {
+                              addColourVariant(q, customColourHex);
+                            } else if (q && filteredSearchColours.length === 1) {
+                              const match = filteredSearchColours[0]!;
+                              addColourVariant(match.name, match.hex);
+                            } else {
+                              setShowColourSearch((v) => !v);
+                            }
+                          }}
+                          className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-soft transition-transform hover:scale-105 active:scale-95"
+                        >
+                          <Plus className="h-5 w-5" />
+                        </button>
+                      </div>
+
+                      {showColourSearch ? (
+                        <div className="rounded-2xl border border-border bg-card p-3 shadow-soft space-y-3">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[0.68rem] font-semibold tracking-wider text-muted-foreground uppercase">
+                              {colourSearch.trim() ? "Matching Colours" : "Available Palette"}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setShowColourSearch(false)}
+                              className="text-xs font-medium text-muted-foreground hover:text-foreground"
+                            >
+                              Close
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap gap-2 max-h-44 overflow-y-auto">
+                            {filteredSearchColours.map((c) => {
+                              const isAdded = currentColours.some(
+                                (added) => added.name.toLowerCase() === c.name.toLowerCase()
+                              );
+                              return (
+                                <button
+                                  key={c.name}
+                                  type="button"
+                                  onClick={() => addColourVariant(c.name, c.hex)}
+                                  className={`inline-flex items-center gap-2 rounded-full border py-1.5 pr-3 pl-2 text-xs transition-colors ${
+                                    isAdded
+                                      ? "border-primary bg-primary/10 font-semibold text-primary"
+                                      : "border-border bg-background text-foreground hover:bg-secondary"
+                                  }`}
+                                >
+                                  <span
+                                    className="h-4 w-4 rounded-full border border-border/80 shrink-0"
+                                    style={{ backgroundColor: c.hex }}
+                                  />
+                                  <span>{c.name}</span>
+                                  {isAdded ? <Check className="h-3 w-3 text-primary" /> : <Plus className="h-3 w-3 text-muted-foreground" />}
+                                </button>
+                              );
+                            })}
+                            {filteredSearchColours.length === 0 && !colourSearch.trim() ? (
+                              <p className="text-xs text-muted-foreground">Type a colour name to search or add.</p>
+                            ) : null}
+                          </div>
+
+                          {colourSearch.trim() && !exactColourMatch ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/5 p-2.5">
+                              <div className="flex items-center gap-2.5">
+                                <input
+                                  type="color"
+                                  aria-label="Pick custom colour swatch"
+                                  value={customColourHex}
+                                  onChange={(e) => setCustomColourHex(e.target.value)}
+                                  className="h-7 w-9 cursor-pointer rounded border border-border bg-transparent p-0.5"
+                                />
+                                <span className="text-xs font-medium text-foreground">
+                                  Add custom colour <span className="font-bold">"{colourSearch.trim()}"</span>
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => addColourVariant(colourSearch, customColourHex)}
+                                className="inline-flex items-center gap-1 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground shadow-xs"
+                              >
+                                <Plus className="h-3.5 w-3.5" /> Add
+                              </button>
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+
+                    {/* Added Colour Variants List (with optional image + optional per-colour sizes) */}
+                    {currentColours.length > 0 ? (
+                      <div className="space-y-3">
+                        {currentColours.map((c) => {
+                          const hasCustomSizes = Array.isArray(c.sizes) && c.sizes.length > 0;
+                          const isExpanded = Boolean(expandedColourSizes[c.name.toLowerCase()]);
+                          const colourSizes = c.sizes ?? [];
+                          const colourAvailCount = colourSizes.filter((s) => s.available && (s.stockQty ?? 0) > 0).length;
+                          const isFlatStock = isSareeCategory(draft?.category, draft?.sub) || isSalwarMaterialCategory(draft?.category, draft?.sub);
+
+                          return (
+                            <div
+                              key={c.name}
+                              className="rounded-2xl border border-border bg-card p-3.5 space-y-3 shadow-2xs"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <span
+                                    className="h-7 w-7 shrink-0 rounded-full border border-border shadow-xs"
+                                    style={{ backgroundColor: c.hex }}
+                                  />
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-semibold text-foreground truncate">{c.name}</p>
+                                    <p className="text-[0.68rem] text-muted-foreground">
+                                      {c.imageUrl ? "Photo attached" : "No colour photo"} ·{" "}
+                                      {hasCustomSizes
+                                        ? `${colourAvailCount}/${colourSizes.length} custom sizes in stock`
+                                        : "Uses default sizes"}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {c.imageUrl ? (
+                                    <div className="flex items-center gap-1.5">
+                                      <img
+                                        src={c.imageUrl}
+                                        alt={c.name}
+                                        className="h-11 w-9 rounded-lg border border-border object-cover object-top"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={uploading}
+                                        title={`Change ${c.name} photo`}
+                                        onClick={() => {
+                                          setTargetColourName(c.name);
+                                          colourFileInputRef.current?.click();
+                                        }}
+                                        className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2.5 py-1.5 text-[0.7rem] font-semibold text-foreground hover:bg-secondary disabled:opacity-50"
+                                      >
+                                        <RefreshCw className="h-3 w-3" /> Change
+                                      </button>
+                                      <button
+                                        type="button"
+                                        title={`Remove ${c.name} photo`}
+                                        onClick={() => removeColourVariantImage(c.name, c.imageUrl)}
+                                        className="grid h-7 w-7 place-items-center rounded-full border border-destructive/30 text-destructive hover:bg-destructive/10"
+                                      >
+                                        <X className="h-3.5 w-3.5" />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={uploading}
+                                      onClick={() => {
+                                        setTargetColourName(c.name);
+                                        colourFileInputRef.current?.click();
+                                      }}
+                                      className="inline-flex items-center gap-1.5 rounded-full border border-primary/35 bg-primary/10 px-3 py-1.5 text-[0.7rem] font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition-colors disabled:opacity-50"
+                                    >
+                                      {uploading && targetColourName === c.name ? (
+                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                      ) : (
+                                        <Upload className="h-3 w-3" />
+                                      )}
+                                      Upload photo (optional)
+                                    </button>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedColourSizes((prev) => ({
+                                        ...prev,
+                                        [c.name.toLowerCase()]: !isExpanded,
+                                      }))
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-[0.7rem] font-semibold transition-colors ${
+                                      hasCustomSizes || isExpanded
+                                        ? "border-primary bg-secondary text-primary"
+                                        : "border-border bg-background text-foreground hover:bg-secondary"
+                                    }`}
+                                  >
+                                    Sizes {hasCustomSizes ? `(${colourSizes.length})` : ""}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    title={`Remove ${c.name} colour`}
+                                    aria-label={`Remove ${c.name}`}
+                                    onClick={() => removeColourVariant(c.name)}
+                                    className="grid h-8 w-8 place-items-center rounded-full border border-border text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive transition-colors"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Optional Per-Colour Size & Stock Editor */}
+                              {isExpanded ? (
+                                <div className="rounded-xl border border-border/70 bg-background/80 p-3 space-y-3">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                      <p className="text-xs font-semibold text-foreground">
+                                        {hasCustomSizes
+                                          ? `Custom size availability for ${c.name}`
+                                          : `${c.name} uses default product sizes`}
+                                      </p>
+                                      <p className="text-[0.68rem] text-muted-foreground">
+                                        Enable custom sizes if {c.name} has different available sizes or stock counts.
+                                      </p>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleColourCustomSizes(c.name, !hasCustomSizes)}
+                                      className={`rounded-full border px-3 py-1 text-[0.7rem] font-semibold transition-colors ${
+                                        hasCustomSizes
+                                          ? "border-destructive/30 text-destructive hover:bg-destructive/10"
+                                          : "border-primary/40 bg-primary/10 text-primary hover:bg-primary hover:text-primary-foreground"
+                                      }`}
+                                    >
+                                      {hasCustomSizes ? "Use Default Sizes" : "Customize Sizes"}
+                                    </button>
+                                  </div>
+
+                                  {hasCustomSizes ? (
+                                    isFlatStock ? (
+                                      (() => {
+                                        const flatVar = colourSizes.find((v) => v.size === "Standard") || colourSizes[0] || { size: "Standard", available: true, stockQty: 5 };
+                                        const flatAvail = flatVar.available !== false && (flatVar.stockQty ?? 0) > 0;
+                                        return (
+                                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-card p-2.5">
+                                            <span className={`text-xs font-semibold ${flatAvail ? "text-emerald-600" : "text-destructive"}`}>
+                                              {flatAvail ? `${flatVar.stockQty ?? 0} in stock (${c.name})` : `Sold Out (${c.name})`}
+                                            </span>
+                                            <div className="flex items-center gap-2">
+                                              <input
+                                                type="number"
+                                                min={0}
+                                                value={flatVar.stockQty ?? 0}
+                                                onChange={(e) => updateColourSizeStock(c.name, "Standard", Number(e.target.value))}
+                                                className="w-20 rounded-xl border border-border bg-background px-2.5 py-1 text-xs font-semibold"
+                                              />
+                                              <button
+                                                type="button"
+                                                onClick={() => toggleColourSizeAvail(c.name, flatVar.size)}
+                                                className={`rounded-full border px-3 py-1 text-[0.7rem] font-semibold ${
+                                                  flatAvail
+                                                    ? "border-destructive/30 text-destructive hover:bg-destructive/10"
+                                                    : "border-emerald-500/30 text-emerald-600 hover:bg-emerald-500/10"
+                                                }`}
+                                              >
+                                                {flatAvail ? "Mark sold out" : "Re-stock"}
+                                              </button>
+                                            </div>
+                                          </div>
+                                        );
+                                      })()
+                                    ) : (
+                                      <div className="space-y-2.5">
+                                        <div className="flex flex-wrap gap-1.5">
+                                          {getPermittedSizesForCategory(draft?.category, draft?.sub).map((sz) => {
+                                            const active = colourSizes.some((v) => v.size === sz);
+                                            return (
+                                              <button
+                                                key={`${c.name}-sz-${sz}`}
+                                                type="button"
+                                                onClick={() => toggleColourSizeOption(c.name, sz)}
+                                                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                                                  active
+                                                    ? "border-primary bg-secondary text-primary font-semibold"
+                                                    : "border-border bg-card text-muted-foreground hover:bg-secondary/40"
+                                                }`}
+                                              >
+                                                {sz}
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+
+                                        <div className="space-y-1.5">
+                                          {colourSizes.map((v) => (
+                                            <div
+                                              key={`${c.name}-row-${v.size}`}
+                                              className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
+                                                v.available ? "border-emerald-500/20 bg-emerald-500/5" : "border-destructive/20 bg-destructive/5"
+                                              }`}
+                                            >
+                                              <div className="flex items-center gap-2">
+                                                <span className="text-xs font-semibold">{v.size}</span>
+                                                <span className={`text-[0.68rem] font-medium ${v.available ? "text-emerald-600" : "text-destructive"}`}>
+                                                  {v.available ? `${v.stockQty ?? 1} in stock` : "Sold Out"}
+                                                </span>
+                                              </div>
+                                              <div className="flex items-center gap-2">
+                                                <input
+                                                  type="number"
+                                                  min={0}
+                                                  value={v.stockQty ?? 0}
+                                                  onChange={(e) => updateColourSizeStock(c.name, v.size, Number(e.target.value))}
+                                                  className="w-16 rounded-xl border border-border bg-card px-2 py-1 text-xs"
+                                                />
+                                                <button
+                                                  type="button"
+                                                  onClick={() => toggleColourSizeAvail(c.name, v.size)}
+                                                  className={`rounded-full border px-2.5 py-1 text-[0.68rem] font-semibold ${
+                                                    v.available
+                                                      ? "border-destructive/30 text-destructive hover:bg-destructive/10"
+                                                      : "border-emerald-500/30 text-emerald-600 hover:bg-emerald-500/10"
+                                                  }`}
+                                                >
+                                                  {v.available ? "Mark sold out" : "Re-stock"}
+                                                </button>
+                                              </div>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )
+                                  ) : null}
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 rounded-2xl border border-dashed border-border p-3.5 text-xs text-muted-foreground">
+                        <Palette className="h-4 w-4 shrink-0 text-primary" />
+                        <span>No colours added yet. Search above or click + to add a colour.</span>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+              </div>
             </div>
             <label className="flex items-center gap-3 text-sm">
               <input
@@ -1326,260 +1801,6 @@ function ProductEditor() {
                 )}
               </>
             )}
-          </Section>
-
-          <Section title="Colour Availability">
-            <div className="flex items-center justify-between rounded-2xl border border-border bg-secondary/30 p-4">
-              <div>
-                <span className="text-sm font-semibold text-foreground">
-                  {draft.hasColourVariants ? "Colour Variants: ON" : "Colour Variants: OFF"}
-                </span>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  {draft.hasColourVariants
-                    ? "Customers can pick from the added colours. Colour-specific images are optional."
-                    : "Turn on to add colour variants and optional colour-related photos."}
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-label="Toggle colour availability"
-                aria-checked={Boolean(draft.hasColourVariants)}
-                onClick={() => set({ hasColourVariants: !draft.hasColourVariants })}
-                className={`relative inline-flex h-7 w-14 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                  draft.hasColourVariants ? "bg-emerald-600" : "bg-muted-foreground/30"
-                }`}
-              >
-                <span
-                  className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
-                    draft.hasColourVariants ? "translate-x-7" : "translate-x-0"
-                  }`}
-                />
-              </button>
-            </div>
-
-            {draft.hasColourVariants ? (
-              <div className="space-y-4">
-                {/* Hidden file input for optional colour-related image upload */}
-                <input
-                  id="colourImageUploadInput"
-                  name="colourImageUploadInput"
-                  ref={colourFileInputRef}
-                  type="file"
-                  accept="image/*"
-                  disabled={uploading}
-                  className="hidden"
-                  onChange={(e) => {
-                    handleColourFileSelected(e.target.files);
-                    e.currentTarget.value = "";
-                  }}
-                />
-
-                {/* Colour search bar + "+" icon button */}
-                <div className="space-y-2">
-                  <span className="block text-[0.7rem] font-semibold tracking-[0.1em] text-muted-foreground uppercase">
-                    Add & Search Colours
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
-                      <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                      <input
-                        id="colourSearchInput"
-                        name="colourSearchInput"
-                        type="text"
-                        value={colourSearch}
-                        onFocus={() => setShowColourSearch(true)}
-                        onChange={(e) => {
-                          setColourSearch(e.target.value);
-                          setShowColourSearch(true);
-                        }}
-                        placeholder="Search colour (e.g. Rani Pink, Emerald) or type new..."
-                        className="input pl-10"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      title="Search or add colour"
-                      aria-label="Search or add colour"
-                      onClick={() => {
-                        const q = colourSearch.trim();
-                        if (q && !exactColourMatch) {
-                          addColourVariant(q, customColourHex);
-                        } else if (q && filteredSearchColours.length === 1) {
-                          const match = filteredSearchColours[0]!;
-                          addColourVariant(match.name, match.hex);
-                        } else {
-                          setShowColourSearch((v) => !v);
-                        }
-                      }}
-                      className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-soft transition-transform hover:scale-105 active:scale-95"
-                    >
-                      <Plus className="h-5 w-5" />
-                    </button>
-                  </div>
-
-                  {showColourSearch ? (
-                    <div className="rounded-2xl border border-border bg-background p-3 shadow-soft space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[0.68rem] font-semibold tracking-wider text-muted-foreground uppercase">
-                          {colourSearch.trim() ? "Matching Colours" : "Available Palette"}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setShowColourSearch(false)}
-                          className="text-xs font-medium text-muted-foreground hover:text-foreground"
-                        >
-                          Close
-                        </button>
-                      </div>
-
-                      <div className="flex flex-wrap gap-2 max-h-44 overflow-y-auto">
-                        {filteredSearchColours.map((c) => {
-                          const isAdded = currentColours.some(
-                            (added) => added.name.toLowerCase() === c.name.toLowerCase()
-                          );
-                          return (
-                            <button
-                              key={c.name}
-                              type="button"
-                              onClick={() => addColourVariant(c.name, c.hex)}
-                              className={`inline-flex items-center gap-2 rounded-full border py-1.5 pr-3 pl-2 text-xs transition-colors ${
-                                isAdded
-                                  ? "border-primary bg-primary/10 font-semibold text-primary"
-                                  : "border-border bg-card text-foreground hover:bg-secondary"
-                              }`}
-                            >
-                              <span
-                                className="h-4 w-4 rounded-full border border-border/80 shrink-0"
-                                style={{ backgroundColor: c.hex }}
-                              />
-                              <span>{c.name}</span>
-                              {isAdded ? <Check className="h-3 w-3 text-primary" /> : <Plus className="h-3 w-3 text-muted-foreground" />}
-                            </button>
-                          );
-                        })}
-                        {filteredSearchColours.length === 0 && !colourSearch.trim() ? (
-                          <p className="text-xs text-muted-foreground">Type a colour name to search or add.</p>
-                        ) : null}
-                      </div>
-
-                      {colourSearch.trim() && !exactColourMatch ? (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/5 p-2.5">
-                          <div className="flex items-center gap-2.5">
-                            <input
-                              type="color"
-                              aria-label="Pick custom colour swatch"
-                              value={customColourHex}
-                              onChange={(e) => setCustomColourHex(e.target.value)}
-                              className="h-7 w-9 cursor-pointer rounded border border-border bg-transparent p-0.5"
-                            />
-                            <span className="text-xs font-medium text-foreground">
-                              Add custom colour <span className="font-bold">"{colourSearch.trim()}"</span>
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => addColourVariant(colourSearch, customColourHex)}
-                            className="inline-flex items-center gap-1 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground shadow-xs"
-                          >
-                            <Plus className="h-3.5 w-3.5" /> Add
-                          </button>
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-
-                {/* Added Colour Variants List */}
-                {currentColours.length > 0 ? (
-                  <div className="space-y-2.5">
-                    {currentColours.map((c) => (
-                      <div
-                        key={c.name}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-background p-3"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span
-                            className="h-7 w-7 shrink-0 rounded-full border border-border shadow-xs"
-                            style={{ backgroundColor: c.hex }}
-                          />
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-foreground truncate">{c.name}</p>
-                            <p className="text-[0.68rem] text-muted-foreground">
-                              {c.imageUrl ? "Colour photo attached" : "No colour photo (optional)"}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          {c.imageUrl ? (
-                            <div className="flex items-center gap-2">
-                              <img
-                                src={c.imageUrl}
-                                alt={c.name}
-                                className="h-12 w-10 rounded-lg border border-border object-cover object-top"
-                              />
-                              <button
-                                type="button"
-                                disabled={uploading}
-                                title={`Change ${c.name} photo`}
-                                onClick={() => {
-                                  setTargetColourName(c.name);
-                                  colourFileInputRef.current?.click();
-                                }}
-                                className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1.5 text-[0.7rem] font-semibold text-foreground hover:bg-secondary disabled:opacity-50"
-                              >
-                                <RefreshCw className="h-3 w-3" /> Change
-                              </button>
-                              <button
-                                type="button"
-                                title={`Remove ${c.name} photo`}
-                                onClick={() => removeColourVariantImage(c.name, c.imageUrl)}
-                                className="grid h-7 w-7 place-items-center rounded-full border border-destructive/30 text-destructive hover:bg-destructive/10"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={uploading}
-                              onClick={() => {
-                                setTargetColourName(c.name);
-                                colourFileInputRef.current?.click();
-                              }}
-                              className="inline-flex items-center gap-1.5 rounded-full border border-primary/35 bg-primary/10 px-3 py-1.5 text-[0.7rem] font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition-colors disabled:opacity-50"
-                            >
-                              {uploading && targetColourName === c.name ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <Upload className="h-3 w-3" />
-                              )}
-                              Upload photo (optional)
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            title={`Remove ${c.name} colour`}
-                            aria-label={`Remove ${c.name}`}
-                            onClick={() => removeColourVariant(c.name)}
-                            className="grid h-8 w-8 place-items-center rounded-full border border-border text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive transition-colors"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2 rounded-2xl border border-dashed border-border p-3.5 text-xs text-muted-foreground">
-                    <Palette className="h-4 w-4 shrink-0 text-primary" />
-                    <span>No colours added yet. Search above or click + to add a colour.</span>
-                  </div>
-                )}
-              </div>
-            ) : null}
           </Section>
 
           <Section title="Pricing">

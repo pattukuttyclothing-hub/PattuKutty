@@ -29,12 +29,13 @@ export type Variant = {
   stockQty?: number;
 };
 
-/** Optional colour variant with optional colour-related image */
+/** Optional colour variant with optional colour-related image & per-colour size availability */
 export type ProductColour = {
   id?: string;
   name: string;
   hex: string;
   imageUrl?: string | null;
+  sizes?: Variant[];
   isActive?: boolean;
   sortOrder?: number;
 };

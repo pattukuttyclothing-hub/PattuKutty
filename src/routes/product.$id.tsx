@@ -122,15 +122,19 @@ function ProductPage() {
     return base;
   }, [product?.images, product?.image, selectedColour?.imageUrl]);
 
-  // Filter available variants strictly from backend variant stock/availability
+  // Filter available variants strictly from selected colour's custom sizes (if defined) or product variant stock/availability
   const availableVariants = useMemo(() => {
-    if (!product?.variants || product.variants.length === 0) return [];
-    return product.variants.filter((v) => {
+    const sourceVariants =
+      selectedColour && Array.isArray(selectedColour.sizes) && selectedColour.sizes.length > 0
+        ? selectedColour.sizes
+        : product?.variants;
+    if (!sourceVariants || sourceVariants.length === 0) return [];
+    return sourceVariants.filter((v) => {
       const isAvail = v.available !== false;
       const hasStock = v.stockQty === undefined || v.stockQty > 0;
       return isAvail && hasStock;
     });
-  }, [product?.variants]);
+  }, [product?.variants, selectedColour]);
 
   const isPattuPaavadai = isPattuPaavadaiCategory(product?.category, product?.sub);
   const isHalfSareeOrLehenga =
@@ -140,6 +144,15 @@ function ProductPage() {
   const isFrocks = isFrocksCategory(product?.category);
   const isSalwarReadymade = isSalwarReadymadeCategory(product?.category, product?.sub);
   const isCustomizableStitched = isHalfSareeOrLehenga || isFrocks || isSalwarReadymade;
+
+  const hasConfiguredVariants = useMemo(
+    () =>
+      Boolean(
+        (selectedColour && Array.isArray(selectedColour.sizes) && selectedColour.sizes.length > 0) ||
+          (product?.variants && product.variants.length > 0)
+      ),
+    [product?.variants, selectedColour]
+  );
 
   // Extract unique size labels from available variants or category defaults
   const uniqueAvailableSizes = useMemo(() => {
@@ -155,6 +168,9 @@ function ProductPage() {
     }
 
     if (isBlouse) {
+      if (hasConfiguredVariants) {
+        return blouseSizes.filter((s) => rawSizes.includes(s));
+      }
       const hasBlouseSizes = rawSizes.some((s) => blouseSizes.includes(s));
       if (!hasBlouseSizes) {
         return blouseSizes;
@@ -171,6 +187,10 @@ function ProductPage() {
       return rawSizes;
     }
 
+    if (hasConfiguredVariants) {
+      return [];
+    }
+
     if (isPattuPaavadai) {
       return [
         "1 Year", "2 Year", "3 Year", "4 Year", "5 Year", "6 Year", "7 Year", "8 Year",
@@ -181,15 +201,15 @@ function ProductPage() {
       return ["S", "M", "L", "XL", "XXL"];
     }
     return product?.sizes || ["S", "M", "L", "XL", "XXL"];
-  }, [availableVariants, isBlouse, isCustomizableStitched, isHalfSareeOrLehenga, isPattuPaavadai, isSaree, isSalwarMaterial, product?.sizes]);
+  }, [availableVariants, hasConfiguredVariants, isBlouse, isCustomizableStitched, isHalfSareeOrLehenga, isPattuPaavadai, isSaree, isSalwarMaterial, product?.sizes]);
 
   // Set default selected size when real backend product variants load
   useEffect(() => {
     if (isSaree || isSalwarMaterial) {
       setSize("Standard");
     } else if (isBlouse) {
-      if (!size || !blouseSizes.includes(size)) {
-        setSize(uniqueAvailableSizes.includes("38") ? "38" : (uniqueAvailableSizes[0] ?? "38"));
+      if (!size || !uniqueAvailableSizes.includes(size)) {
+        setSize(uniqueAvailableSizes.includes("38") ? "38" : (uniqueAvailableSizes[0] ?? ""));
       }
     } else if (uniqueAvailableSizes.length > 0) {
       if (!size || !uniqueAvailableSizes.includes(size)) {
@@ -235,10 +255,15 @@ function ProductPage() {
   const sub = findSub(activeProduct.category, activeProduct.sub);
   const related = (relatedRes.data || []).filter((x) => x.id !== activeProduct.id).slice(0, 4);
 
+  const activeVariants =
+    selectedColour && Array.isArray(selectedColour.sizes) && selectedColour.sizes.length > 0
+      ? selectedColour.sizes
+      : activeProduct.variants;
+
   const isSoldOut = activeProduct.soldOut || (
     (isSaree || isSalwarMaterial)
-      ? Boolean(activeProduct.variants && activeProduct.variants.length > 0 && !activeProduct.variants.some(v => v.available !== false && (v.stockQty === undefined || v.stockQty > 0)))
-      : (activeProduct.variants && activeProduct.variants.length > 0 && uniqueAvailableSizes.length === 0)
+      ? Boolean(activeVariants && activeVariants.length > 0 && !activeVariants.some(v => v.available !== false && (v.stockQty === undefined || v.stockQty > 0)))
+      : (activeVariants && activeVariants.length > 0 && uniqueAvailableSizes.length === 0)
   );
 
   const selectedSize = (isSaree || isSalwarMaterial) ? "Standard" : (size || uniqueAvailableSizes[0] || "S");
@@ -289,6 +314,48 @@ function ProductPage() {
     });
   };
 
+  const colourSelectorBlock = availableColours.length > 0 ? (
+    <div className="mt-5">
+      <div className="flex items-center justify-between gap-2">
+        <label className="text-xs font-semibold tracking-[0.12em] text-foreground uppercase">
+          Select Colour
+          {selectedColour ? (
+            <span className="ml-2 font-medium normal-case tracking-normal text-primary">
+              · {selectedColour.name}
+            </span>
+          ) : null}
+        </label>
+        {!selectedColour ? (
+          <span className="text-[0.7rem] text-muted-foreground">Tap a colour to choose</span>
+        ) : null}
+      </div>
+      <div className="mt-2.5 flex flex-wrap gap-2">
+        {availableColours.map((c) => {
+          const isSelected = selectedColour?.name.toLowerCase() === c.name.toLowerCase();
+          return (
+            <button
+              key={c.name}
+              type="button"
+              onClick={() => setSelectedColour(c)}
+              aria-pressed={isSelected}
+              className={`inline-flex items-center gap-2 rounded-full border py-1.5 pr-3.5 pl-2 text-xs transition-all cursor-pointer ${
+                isSelected
+                  ? "border-primary bg-primary text-primary-foreground font-semibold shadow-soft ring-2 ring-primary/20"
+                  : "border-border bg-card text-foreground hover:bg-secondary hover:border-primary/40"
+              }`}
+            >
+              <span
+                className="h-5 w-5 shrink-0 rounded-full border border-black/15"
+                style={{ backgroundColor: c.hex }}
+              />
+              <span>{c.name}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  ) : null;
+
   return (
     <PageShell>
       <PageHeader
@@ -321,8 +388,8 @@ function ProductPage() {
           {/* Product + Breadcrumb structured data is emitted from the route head() using live loader data. */}
 
 
-          <div className="grid gap-8 lg:grid-cols-12 lg:gap-12">
-            <div className="lg:col-span-6 lg:sticky lg:top-28 self-start">
+          <div className="grid items-start gap-8 md:grid-cols-12 md:gap-8 lg:gap-12">
+            <div className="md:col-span-6 md:sticky md:top-24 md:self-start md:max-h-[calc(100vh-6.5rem)] md:overflow-y-auto no-scrollbar p-0.5">
               <ProductGallery
                 images={displayImages}
                 alt={activeProduct.name}
@@ -431,63 +498,69 @@ function ProductPage() {
 
 {/* Size Selection */}
               {isSaree ? (
-                <div className="mt-6 rounded-2xl border border-border/60 bg-secondary/30 p-4 shadow-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider uppercase text-primary">
-                      <Sparkles className="h-3.5 w-3.5 text-accent fill-accent/20" /> Standard Saree Specifications
-                    </span>
+                <>
+                  <div className="mt-6 rounded-2xl border border-border/60 bg-secondary/30 p-4 shadow-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider uppercase text-primary">
+                        <Sparkles className="h-3.5 w-3.5 text-accent fill-accent/20" /> Standard Saree Specifications
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-xs text-muted-foreground leading-relaxed">
+                      Full traditional drape (5.5m length) with matching unstitched blouse piece (0.8m). Crafted with authentic borders and high-end finish.
+                    </p>
+                    <div className="mt-2.5 flex flex-wrap gap-2 text-[0.7rem] font-medium text-foreground/80">
+                      <span className="rounded-full border border-border/60 bg-card px-2.5 py-1">✓ 5.5m Saree</span>
+                      <span className="rounded-full border border-border/60 bg-card px-2.5 py-1">✓ Running Blouse Piece</span>
+                      <span className="rounded-full border border-border/60 bg-card px-2.5 py-1">✓ Express Delivery Available</span>
+                    </div>
                   </div>
-                  <p className="mt-1.5 text-xs text-muted-foreground leading-relaxed">
-                    Full traditional drape (5.5m length) with matching unstitched blouse piece (0.8m). Crafted with authentic borders and high-end finish.
-                  </p>
-                  <div className="mt-2.5 flex flex-wrap gap-2 text-[0.7rem] font-medium text-foreground/80">
-                    <span className="rounded-full border border-border/60 bg-card px-2.5 py-1">✓ 5.5m Saree</span>
-                    <span className="rounded-full border border-border/60 bg-card px-2.5 py-1">✓ Running Blouse Piece</span>
-                    <span className="rounded-full border border-border/60 bg-card px-2.5 py-1">✓ Express Delivery Available</span>
-                  </div>
-                </div>
+                  {colourSelectorBlock}
+                </>
               ) : isSalwarMaterial ? (
-                <div className="mt-6 rounded-2xl border border-border/60 bg-secondary/30 p-4 shadow-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider uppercase text-primary">
-                      <Sparkles className="h-3.5 w-3.5 text-accent fill-accent/20" /> Salwar Material Specifications
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-xs text-muted-foreground leading-relaxed">
-                    Complete 3-piece unstitched dress material set. Premium fabric cut to generous dimensions ready for custom tailoring to your desired fit.
-                  </p>
-                  <div className="mt-3 grid grid-cols-3 gap-2.5">
-                    <div className="rounded-xl border border-border/60 bg-card p-3 text-center shadow-2xs">
-                      <span className="block text-[0.68rem] font-semibold text-muted-foreground uppercase tracking-wider">Top</span>
-                      <span className="mt-0.5 block text-sm sm:text-base font-bold text-foreground">2.5m</span>
+                <>
+                  <div className="mt-6 rounded-2xl border border-border/60 bg-secondary/30 p-4 shadow-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider uppercase text-primary">
+                        <Sparkles className="h-3.5 w-3.5 text-accent fill-accent/20" /> Salwar Material Specifications
+                      </span>
                     </div>
-                    <div className="rounded-xl border border-border/60 bg-card p-3 text-center shadow-2xs">
-                      <span className="block text-[0.68rem] font-semibold text-muted-foreground uppercase tracking-wider">Bottom</span>
-                      <span className="mt-0.5 block text-sm sm:text-base font-bold text-foreground">2.25m</span>
+                    <p className="mt-1.5 text-xs text-muted-foreground leading-relaxed">
+                      Complete 3-piece unstitched dress material set. Premium fabric cut to generous dimensions ready for custom tailoring to your desired fit.
+                    </p>
+                    <div className="mt-3 grid grid-cols-3 gap-2.5">
+                      <div className="rounded-xl border border-border/60 bg-card p-3 text-center shadow-2xs">
+                        <span className="block text-[0.68rem] font-semibold text-muted-foreground uppercase tracking-wider">Top</span>
+                        <span className="mt-0.5 block text-sm sm:text-base font-bold text-foreground">2.5m</span>
+                      </div>
+                      <div className="rounded-xl border border-border/60 bg-card p-3 text-center shadow-2xs">
+                        <span className="block text-[0.68rem] font-semibold text-muted-foreground uppercase tracking-wider">Bottom</span>
+                        <span className="mt-0.5 block text-sm sm:text-base font-bold text-foreground">2.25m</span>
+                      </div>
+                      <div className="rounded-xl border border-border/60 bg-card p-3 text-center shadow-2xs">
+                        <span className="block text-[0.68rem] font-semibold text-muted-foreground uppercase tracking-wider">Dupatta</span>
+                        <span className="mt-0.5 block text-sm sm:text-base font-bold text-foreground">2.5m</span>
+                      </div>
                     </div>
-                    <div className="rounded-xl border border-border/60 bg-card p-3 text-center shadow-2xs">
-                      <span className="block text-[0.68rem] font-semibold text-muted-foreground uppercase tracking-wider">Dupatta</span>
-                      <span className="mt-0.5 block text-sm sm:text-base font-bold text-foreground">2.5m</span>
+                    <div className="mt-3 flex flex-wrap gap-2 text-[0.7rem] font-medium text-foreground/80">
+                      <span className="rounded-full border border-border/60 bg-card px-2.5 py-1 font-semibold text-primary">✓ Top = 2.5m</span>
+                      <span className="rounded-full border border-border/60 bg-card px-2.5 py-1 font-semibold text-primary">✓ Bottom = 2.25m</span>
+                      <span className="rounded-full border border-border/60 bg-card px-2.5 py-1 font-semibold text-primary">✓ Dupatta = 2.5m</span>
+                      <span className="rounded-full border border-border/60 bg-card px-2.5 py-1">✓ Unstitched Material</span>
+                      <span className="rounded-full border border-border/60 bg-card px-2.5 py-1">✓ Express Delivery Available</span>
+                    </div>
+                    <div className="mt-3.5 flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={handleCustomizeClick}
+                        className="inline-flex items-center gap-2 rounded-xl border border-primary/40 bg-primary/10 px-4 py-2.5 text-xs font-bold text-primary hover:bg-primary hover:text-primary-foreground transition-all shadow-xs active:scale-95 cursor-pointer"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 text-amber-500 fill-amber-500 shrink-0" />
+                        Want Us to Stitch This Material? Custom Tailoring
+                      </button>
                     </div>
                   </div>
-                  <div className="mt-3 flex flex-wrap gap-2 text-[0.7rem] font-medium text-foreground/80">
-                    <span className="rounded-full border border-border/60 bg-card px-2.5 py-1 font-semibold text-primary">✓ Top = 2.5m</span>
-                    <span className="rounded-full border border-border/60 bg-card px-2.5 py-1 font-semibold text-primary">✓ Bottom = 2.25m</span>
-                    <span className="rounded-full border border-border/60 bg-card px-2.5 py-1 font-semibold text-primary">✓ Dupatta = 2.5m</span>
-                    <span className="rounded-full border border-border/60 bg-card px-2.5 py-1">✓ Unstitched Material</span>
-                    <span className="rounded-full border border-border/60 bg-card px-2.5 py-1">✓ Express Delivery Available</span>
-                  </div>
-                  <div className="mt-3.5 flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={handleCustomizeClick}
-                      className="inline-flex items-center gap-2 rounded-xl border border-primary/40 bg-primary/10 px-4 py-2.5 text-xs font-bold text-primary hover:bg-primary hover:text-primary-foreground transition-all shadow-xs active:scale-95 cursor-pointer"
-                    >
-                      <Sparkles className="h-3.5 w-3.5 text-amber-500 fill-amber-500 shrink-0" />
-                      Want Us to Stitch This Material? Custom Tailoring
-                    </button>
-                  </div>
-                </div>
+                  {colourSelectorBlock}
+                </>
               ) : isBlouse ? (
                 <div className="mt-8 space-y-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -548,7 +621,9 @@ function ProductPage() {
                   <div className="grid grid-cols-6 gap-2 sm:gap-2.5">
                     {blouseSizes.map((sz) => {
                       const isSelected = size === sz;
-                      const isAvailable = uniqueAvailableSizes.length === 0 || uniqueAvailableSizes.includes(sz);
+                      const isAvailable = hasConfiguredVariants
+                        ? uniqueAvailableSizes.includes(sz)
+                        : (uniqueAvailableSizes.length === 0 || uniqueAvailableSizes.includes(sz));
 
                       return (
                         <button
@@ -572,6 +647,9 @@ function ProductPage() {
                       );
                     })}
                   </div>
+
+                  {/* Colour Selection placed directly under sizes */}
+                  {colourSelectorBlock}
 
                   {/* Mention: "Can Be Customisable" & Explanation */}
                   <div className="rounded-xl border border-accent/30 bg-accent/10 p-3 sm:p-3.5 flex items-start gap-3">
@@ -671,6 +749,9 @@ function ProductPage() {
                     </div>
                   )}
 
+                  {/* Colour Selection placed directly under sizes */}
+                  {colourSelectorBlock}
+
                   {/* Customize button below size chart */}
                   <div className="mt-3.5 flex flex-wrap items-center gap-3">
                     <button
@@ -702,49 +783,6 @@ function ProductPage() {
                   </div>
                 </div>
               )}
-
-              {/* Colour Selection (shown only when admin enabled colour availability) */}
-              {availableColours.length > 0 ? (
-                <div className="mt-6">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-semibold tracking-[0.12em] text-foreground uppercase">
-                      Select Colour
-                      {selectedColour ? (
-                        <span className="ml-2 font-medium normal-case tracking-normal text-primary">
-                          · {selectedColour.name}
-                        </span>
-                      ) : null}
-                    </label>
-                    {!selectedColour ? (
-                      <span className="text-[0.7rem] text-muted-foreground">Tap a colour to choose</span>
-                    ) : null}
-                  </div>
-                  <div className="mt-2.5 flex flex-wrap gap-2">
-                    {availableColours.map((c) => {
-                      const isSelected = selectedColour?.name.toLowerCase() === c.name.toLowerCase();
-                      return (
-                        <button
-                          key={c.name}
-                          type="button"
-                          onClick={() => setSelectedColour(c)}
-                          aria-pressed={isSelected}
-                          className={`inline-flex items-center gap-2 rounded-full border py-1.5 pr-3.5 pl-2 text-xs transition-all cursor-pointer ${
-                            isSelected
-                              ? "border-primary bg-primary text-primary-foreground font-semibold shadow-soft ring-2 ring-primary/20"
-                              : "border-border bg-card text-foreground hover:bg-secondary hover:border-primary/40"
-                          }`}
-                        >
-                          <span
-                            className="h-5 w-5 shrink-0 rounded-full border border-black/15"
-                            style={{ backgroundColor: c.hex }}
-                          />
-                          <span>{c.name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : null}
 
               {/* Quantity */}
               <div className="mt-6">

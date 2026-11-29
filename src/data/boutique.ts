@@ -295,6 +295,7 @@ export type ProductColour = {
   name: string;
   hex: string;
   imageUrl?: string | null;
+  sizes?: SizeVariant[];
   isActive?: boolean;
   sortOrder?: number;
 };

@@ -442,13 +442,13 @@ function RequestDetail() {
         ) : null}
 
         {/* MAIN TWO-COLUMN GRID (Wrapped in Frosted Glass Blur Overlay when Frozen) */}
-        <div className={`relative grid gap-8 lg:gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] transition-all ${
+        <div className={`relative grid items-start gap-8 md:grid-cols-2 lg:gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] transition-all ${
           r.status === "cancelled" || ((r.status === "quoted" || r.status === "accepted") && !isEditingQuote)
             ? "backdrop-blur-md bg-white/40 dark:bg-black/40 p-6 rounded-3xl border-2 border-pink-400/30 shadow-2xl opacity-90 pointer-events-none select-none"
             : ""
         }`}>
           {/* Left Column: Reference Images & Custom Colour Photo */}
-          <div className="space-y-6">
+          <div className="space-y-6 md:sticky md:top-6 md:self-start md:max-h-[calc(100vh-3rem)] md:overflow-y-auto no-scrollbar p-0.5">
             {r.sourceProductId ? (
               <div className="rounded-2xl border border-primary/30 bg-primary/5 p-4 flex items-center justify-between shadow-soft">
                 <div className="flex items-center gap-3">

@@ -190,9 +190,9 @@ export function SpecForm({
   };
 
   return (
-    <div className={`grid gap-8 ${compact ? "" : "lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:gap-12"}`}>
+    <div className={`grid gap-8 ${compact ? "" : "md:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] md:items-start lg:gap-12"}`}>
       {/* -------- left: reference images -------- */}
-      <div className={`space-y-5 ${compact ? "" : "h-fit lg:sticky lg:top-28"}`}>
+      <div className={`space-y-5 ${compact ? "" : "h-fit md:sticky md:top-24 md:self-start md:max-h-[calc(100vh-7rem)] md:overflow-y-auto no-scrollbar p-0.5"}`}>
         <ImageUploader images={spec.images} onChange={(images) => set({ images })} />
         <div className="rounded-2xl border border-dashed border-primary/30 bg-secondary/50 p-4 text-[0.75rem] leading-relaxed text-muted-foreground">
           Photos of your design, fabric or neck pattern help our designer quote faster.
