@@ -1,16 +1,16 @@
 export type OrderStatus =
   | "placed"
   | "confirmed"
-  | "measuring"
-  | "stitching"
-  | "quality-check"
+  | "in_production"
+  | "qc"
   | "packed"
+  | "handed_to_courier"
   | "shipped"
-  | "in-transit"
-  | "out-for-delivery"
+  | "in_transit"
   | "delivered"
   | "ready_for_pickup"
-  | "picked_up";
+  | "picked_up"
+  | "cancelled";
 
 export type DeliveryType = "doorstep" | "store_pickup";
 
@@ -22,17 +22,16 @@ export type Scan = {
 };
 
 export const courier = {
-  name: "BlueDart",
-  service: "Domestic Priority",
-  trackUrl: "https://www.bluedart.com/tracking",
+  name: "Courier Delivery",
+  service: "Standard Delivery",
   origin: "Coimbatore, TN",
-  hub: "Coimbatore Hub (CJB)",
+  hub: "Coimbatore Hub",
 };
 
 export const blueDartTrackingUrl = (awb: string) =>
   `https://www.bluedart.com/tracking?handler=tnt&action=awbquery&awb=${encodeURIComponent(awb)}`;
 
-/** Doorstep Journey */
+/** Doorstep Journey — Streamlined to match actual boutique milestones */
 export const doorstepSteps: {
   id: OrderStatus;
   label: string;
@@ -50,7 +49,6 @@ export const doorstepSteps: {
     stage: "boutique",
   },
   {
-    // Admin uses "confirmed" — maps to this Measurements Confirmed step
     id: "confirmed",
     label: "Measurements Confirmed",
     hint: "Our tailor confirmed your fit and fabric.",
@@ -59,51 +57,19 @@ export const doorstepSteps: {
     stage: "boutique",
   },
   {
-    id: "measuring",
-    label: "In Stitching",
-    hint: "Cutting, stitching and hand work in progress.",
-    scanStatus: "In production",
-    offsetHours: 12,
-    stage: "boutique",
-  },
-  {
-    id: "stitching",
-    label: "Quality Check",
-    hint: "Pressing, piping and quality check done.",
-    scanStatus: "Quality check cleared",
-    offsetHours: 30,
-    stage: "boutique",
-  },
-  {
     id: "packed",
     label: "Packed",
     hint: "Neatly packed with care instructions.",
     scanStatus: "Shipment packed & manifested",
-    offsetHours: 40,
+    offsetHours: 24,
     stage: "boutique",
   },
   {
     id: "shipped",
     label: "Handed to Courier",
-    hint: `${courier.name} collected your parcel from our boutique.`,
-    scanStatus: "Shipment picked up",
-    offsetHours: 44,
-    stage: "courier",
-  },
-  {
-    id: "in-transit",
-    label: "In Transit",
-    hint: "Moving through the BlueDart network to your city.",
-    scanStatus: "In transit",
-    offsetHours: 54,
-    stage: "courier",
-  },
-  {
-    id: "out-for-delivery",
-    label: "Out for Delivery",
-    hint: "With the delivery executive for final delivery.",
-    scanStatus: "Out for delivery",
-    offsetHours: 66,
+    hint: "Your parcel has been handed over to the courier partner for delivery.",
+    scanStatus: "Shipment in transit",
+    offsetHours: 36,
     stage: "courier",
   },
   {
@@ -111,7 +77,7 @@ export const doorstepSteps: {
     label: "Delivered",
     hint: "Enjoy your outfit — we'd love a review.",
     scanStatus: "Shipment delivered",
-    offsetHours: 72,
+    offsetHours: 48,
     stage: "courier",
   },
 ];
@@ -134,19 +100,11 @@ export const pickupSteps: {
     stage: "boutique",
   },
   {
-    id: "measuring",
+    id: "confirmed",
     label: "Measurements Confirmed",
-    hint: "Tailor confirmed measurements.",
+    hint: "Tailor confirmed measurements & stitching in progress.",
     scanStatus: "Measurements confirmed",
     offsetHours: 3,
-    stage: "boutique",
-  },
-  {
-    id: "stitching",
-    label: "In Stitching",
-    hint: "Crafting and stitching in progress.",
-    scanStatus: "In production",
-    offsetHours: 12,
     stage: "boutique",
   },
   {
@@ -154,7 +112,7 @@ export const pickupSteps: {
     label: "Packed & Ready",
     hint: "Outfit is packed and awaiting store pickup.",
     scanStatus: "Packed at boutique",
-    offsetHours: 30,
+    offsetHours: 24,
     stage: "boutique",
   },
   {
@@ -162,7 +120,7 @@ export const pickupSteps: {
     label: "Ready for Pickup",
     hint: "Visit our store at Gandhipuram to collect your order.",
     scanStatus: "Ready for store collection",
-    offsetHours: 40,
+    offsetHours: 36,
     stage: "boutique",
   },
   {
@@ -183,19 +141,20 @@ export const getStepsForOrder = (deliveryType?: DeliveryType) =>
 /**
  * Maps a status string (from DB or admin) to the index in the steps array.
  * Admin stages (confirmed, packed, shipped, delivered) all have direct
- * matching IDs in doorstepSteps now. Legacy aliases are kept for safety.
+ * matching IDs in doorstepSteps. Legacy aliases are kept for safety.
  */
 export const stepIndex = (status: OrderStatus | string, steps = doorstepSteps) => {
   const clean = String(status || "").toLowerCase();
   const idx = steps.findIndex((s) => s.id === clean);
   if (idx >= 0) return idx;
-  // Legacy / alias mapping
-  if (clean === "measurements_confirmed") {
-    const i = steps.findIndex((s) => s.id === "confirmed" || s.id === "measuring");
+
+  // Legacy / alias mapping for previous granular stages
+  if (clean === "measurements_confirmed" || clean === "measuring" || clean === "stitching" || clean === "in_production" || clean === "qc" || clean === "quality-check") {
+    const i = steps.findIndex((s) => s.id === "confirmed");
     return i >= 0 ? i : 0;
   }
-  if (clean === "quality-check") {
-    const i = steps.findIndex((s) => s.id === "stitching" || s.id === "quality-check");
+  if (clean === "in-transit" || clean === "in_transit" || clean === "out-for-delivery" || clean === "out_for_delivery" || clean === "handed_to_courier") {
+    const i = steps.findIndex((s) => s.id === "shipped");
     return i >= 0 ? i : 0;
   }
   return 0;
@@ -238,9 +197,7 @@ export function buildScans(
           ? courier.origin
           : step.id === "shipped"
             ? courier.hub
-            : step.id === "in-transit"
-              ? "Bengaluru Transit Hub"
-              : destination,
+            : destination,
       detail: step.hint,
     }))
     .reverse();

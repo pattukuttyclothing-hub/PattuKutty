@@ -31,10 +31,8 @@ import {
   type AdminOrder,
   type OrderStage,
 } from "@/lib/admin-store";
-import { fmtDateTime, inr } from "@/lib/format";
+import { fmtDate, fmtDateTime, inr } from "@/lib/format";
 import { fetchOrderById, enterShipment, updateOrderStage, cancelOrderAdmin, initiateRefundAdmin, fetchShipmentScansAdmin, type LiveScanEvent } from "@/lib/api/orders";
-import { ShipmentPickupModal } from "@/components/admin/ShipmentPickupModal";
-import { ShipmentPickupCancelModal } from "@/components/admin/ShipmentPickupCancelModal";
 
 function CopyButton({ text, title = "Copy to clipboard" }: { text: string; title?: string }) {
   const [copied, setCopied] = useState(false);
@@ -162,7 +160,7 @@ function OrderDetail() {
 
   const isDoorstep = o.deliveryType !== "store_pickup";
   const isShippedOrBeyond =
-    isDoorstep && (o.stage === "shipped" || o.stage === "delivered");
+    isDoorstep && (o.stage === "shipped" || (o.stage as string) === "handed_to_courier" || (o.stage as string) === "in_transit" || o.stage === "delivered");
   const isCancelled = o.stage === "cancelled";
 
   // For doorstep orders, the "shipped" stage needs AWB input
@@ -379,7 +377,7 @@ function OrderDetail() {
           <div className="w-full max-w-md rounded-3xl border border-border bg-card p-6 shadow-2xl space-y-4">
             <h3 className="font-display text-lg font-bold text-foreground">Cancel Order #{o.orderNo}</h3>
             <p className="text-xs text-muted-foreground">
-              Please enter the reason for cancelling this order. This will cancel any active BlueDart shipment and update the status.
+              Please enter the reason for cancelling this order. This will cancel any active courier shipment and update the status.
             </p>
             <textarea
               id="cancelReason"
@@ -589,6 +587,9 @@ function ShipmentDetailsCard({
             {shipment.handedOverAt ? (
               <Row label="Dispatched On" value={fmtDateTime(shipment.handedOverAt)} />
             ) : null}
+            {shipment.expectedDate ? (
+              <Row label="Estimated Delivery" value={fmtDate(shipment.expectedDate)} />
+            ) : null}
           </div>
 
           {shipment.trackingUrl ? (
@@ -698,6 +699,7 @@ function ProgressSection({
   const [courier, setCourier] = useState<string>("ST Courier");
   const [awb, setAwb] = useState<string>("");
   const [trackingUrl, setTrackingUrl] = useState<string>("https://stcourier.com/track/");
+  const [estimatedDate, setEstimatedDate] = useState<string>("");
 
   const courierPresets = ["ST Courier", "Professional Courier", "India Post", "Blue Dart", "DTDC"];
 
@@ -731,6 +733,7 @@ function ProgressSection({
         courier: courier.trim() || "ST Courier",
         awb: cleanAwb,
         ...(trackingUrl.trim() ? { trackingUrl: trackingUrl.trim() } : {}),
+        ...(estimatedDate ? { expectedDate: estimatedDate } : {}),
       });
 
       saveOrder(o.id, {
@@ -740,13 +743,20 @@ function ProgressSection({
           awb: result.awb ?? cleanAwb,
           trackingUrl: result.trackingUrl ?? trackingUrl,
           handedOverAt: new Date().toISOString(),
+          ...(estimatedDate ? { expectedDate: estimatedDate } : {}),
         },
+      });
+      // Also persist the stage to backend (backend's createManualShipment already does this,
+      // but we call updateOrderStage to ensure any trigger/event fires)
+      await updateOrderStage(o.id, "shipped").catch((err) => {
+        console.warn("[Shipment] Stage sync notice:", err);
       });
       toast.success(`Dispatched with ${result.courier ?? courier}. AWB: ${result.awb ?? cleanAwb}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Shipment dispatch failed. Please try again.";
       setShipmentError(msg);
       toast.error(msg);
+
     } finally {
       setShipmentLoading(false);
     }
@@ -868,6 +878,18 @@ function ProgressSection({
               value={trackingUrl}
               onChange={(e) => setTrackingUrl(e.target.value)}
               placeholder="https://..."
+              className="w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-foreground mb-1">
+              Estimated Delivery Date <span className="text-[0.65rem] text-muted-foreground font-normal">(Optional)</span>
+            </label>
+            <input
+              type="date"
+              value={estimatedDate}
+              onChange={(e) => setEstimatedDate(e.target.value)}
               className="w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground"
             />
           </div>

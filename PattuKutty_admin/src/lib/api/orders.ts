@@ -42,7 +42,6 @@ export function mapRawOrder(o: any): AdminOrder {
       state: o.state || "Tamil Nadu",
       pincode: o.pincode || "",
     },
-    customerNotes: typeof o.customer_notes === "string" ? o.customer_notes : o.customerNotes || "",
     items,
     subtotal: o.subtotal ?? 0,
     gstAmount: o.gst_amount ?? o.gstAmount ?? 0,
@@ -50,13 +49,26 @@ export function mapRawOrder(o: any): AdminOrder {
     total: o.total ?? 0,
     paymentMethod: o.payment_method || o.paymentMethod || "cod",
     paymentStatus: o.payment_status || o.paymentStatus || "pending",
-    paymentRef: o.payment_ref || o.paymentRef || o.razorpay_payment_id || undefined,
-    paymentAttemptedAt: o.payment_attempted_at || o.paymentAttemptedAt || undefined,
-    shipment: o.shipment || undefined,
-    stage: o.stage || "placed",
+    stage: (o.stage === "handed_to_courier" ? "shipped" : o.stage) || "placed",
     deliveryType: o.fulfilment_type === "store_pickup" || o.deliveryType === "store_pickup" ? "store_pickup" : "doorstep",
     isCustom: Boolean(o.is_custom || o.isCustom),
-    requestNo: o.request_no || o.requestNo || undefined,
+    ...(o.customer_notes || o.customerNotes ? { customerNotes: typeof o.customer_notes === "string" ? o.customer_notes : o.customerNotes } : {}),
+    ...(o.payment_ref || o.paymentRef || o.razorpay_payment_id ? { paymentRef: o.payment_ref || o.paymentRef || o.razorpay_payment_id } : {}),
+    ...(o.payment_attempted_at || o.paymentAttemptedAt ? { paymentAttemptedAt: o.payment_attempted_at || o.paymentAttemptedAt } : {}),
+    ...((() => {
+      const raw = Array.isArray(o.shipment) ? o.shipment[0] : o.shipment;
+      if (!raw) return {};
+      return {
+        shipment: {
+          partner: raw.courier || raw.partner || "ST Courier",
+          awb: raw.awb || "",
+          ...(raw.tracking_url || raw.trackingUrl ? { trackingUrl: raw.tracking_url || raw.trackingUrl } : raw.awb ? { trackingUrl: "https://stcourier.com/track/" } : {}),
+          ...(raw.handed_over_at || raw.handedOverAt ? { handedOverAt: raw.handed_over_at || raw.handedOverAt } : {}),
+          ...(raw.expected_date || raw.expectedDate ? { expectedDate: raw.expected_date || raw.expectedDate } : {}),
+        },
+      };
+    })()),
+    ...(o.request_no || o.requestNo ? { requestNo: o.request_no || o.requestNo } : {}),
   };
 }
 
@@ -116,7 +128,7 @@ export async function updateOrderStage(id: string, stage: OrderStage): Promise<A
  */
 export async function enterShipment(
   orderId: string,
-  payload?: { courier?: string; awb: string; trackingUrl?: string }
+  payload?: { courier?: string; awb: string; trackingUrl?: string; expectedDate?: string }
 ): Promise<BlueDartShipmentResult> {
   return apiFetch<BlueDartShipmentResult>(`/admin/orders/${orderId}/shipments`, {
     method: "POST",

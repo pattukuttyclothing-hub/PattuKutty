@@ -290,6 +290,15 @@ export type SizeVariant = {
   stockQty?: number;
 };
 
+export type ProductColour = {
+  id?: string;
+  name: string;
+  hex: string;
+  imageUrl?: string | null;
+  isActive?: boolean;
+  sortOrder?: number;
+};
+
 export type Product = {
   id: string;
   name: string;
@@ -307,6 +316,8 @@ export type Product = {
   sub: string;
   sizes: string[];
   variants: SizeVariant[];
+  hasColourVariants?: boolean;
+  colours?: ProductColour[];
   deliveryCharge: number;
   delivery_charge?: number;
   soldOut: boolean;

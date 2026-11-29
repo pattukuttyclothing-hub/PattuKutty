@@ -240,7 +240,23 @@ export class OrdersService {
 
         productName = String(dbProduct.name);
         const images = (dbProduct.images as Record<string, unknown>[]) || [];
-        imageUrl = (images[0]?.url as string) || (dbProduct.hero_image_url as string) || "";
+        const sortedImages = [...images].sort((a, b) => Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0));
+        imageUrl = (sortedImages[0]?.url as string) || (dbProduct.hero_image_url as string) || "";
+
+        // If the product has colour variants enabled and the customer selected a colour,
+        // prefer that colour's optional image_url for the order item snapshot.
+        if (dbProduct.has_colour_variants && item.colour && dbProduct.id) {
+          const { data: colourRow } = await db
+            .from("product_colours")
+            .select("name, image_url")
+            .eq("product_id", dbProduct.id)
+            .ilike("name", String(item.colour).trim())
+            .eq("is_active", true)
+            .maybeSingle();
+          if (colourRow?.image_url) {
+            imageUrl = String(colourRow.image_url);
+          }
+        }
       } else {
         // Explicit pre-seeded dev product check ONLY
         const fallback = fallbackProducts.find((f) => f.id === productId);
@@ -645,31 +661,31 @@ export class OrdersService {
         throw err;
       }
 
-      // Shipped stage guard: verify active shipment row with valid AWB exists before transitioning
-      if (stage === "shipped" || stage === "in-transit" || stage === "out-for-delivery") {
+      // Shipped stage guard: verify active shipment row with valid tracking / AWB exists before transitioning
+      if (stage === "shipped" || stage === "handed_to_courier") {
         const shipment = await OrdersRepository.getShipmentByOrder(id);
         if (!shipment || !shipment.awb || !isValidAwb(String(shipment.awb))) {
           const err = new Error(
-            `Cannot update stage to "${stage}": No active shipment or valid AWB exists for this order. ` +
-            "Please generate a Blue Dart shipment first before marking the order as shipped."
+            `Cannot update stage to "${stage}": No active shipment or valid tracking number exists for this order. ` +
+            "Please enter courier tracking details first before marking the order as shipped."
           ) as Error & { statusCode: number };
           err.statusCode = 400;
           throw err;
         }
       }
 
-      // Flexible transition matrix validation allowing all boutique stitching & delivery stages
+      // Transition matrix validation allowing all canonical boutique and delivery stages
       const ALL_STAGES = [
         "placed",
         "confirmed",
         "measurements_confirmed",
-        "measuring",
-        "stitching",
-        "quality-check",
+        "in_production",
+        "qc",
         "packed",
         "shipped",
-        "in-transit",
-        "out-for-delivery",
+        "handed_to_courier",
+        "in_transit",
+        "out_for_delivery",
         "ready_for_pickup",
         "picked_up",
         "delivered",
@@ -1195,8 +1211,8 @@ export class OrdersService {
     let isLiveSuccess = false;
     let trackErrorMsg: string | null = null;
 
-    // Query Blue Dart API Gateway if configured and valid AWB
-    if (isBlueDartConfigured()) {
+    // Query Blue Dart API Gateway only if configured, carrier is Blue Dart, and auto-tracking is enabled
+    if (isBlueDartConfigured() && String(shipment.courier ?? "").toLowerCase() === "blue dart" && shipment.auto_tracking_enabled !== false) {
       const syncRes = await OrdersService.syncShipmentTracking(shipment);
       isLiveSuccess = syncRes.synced;
     }
@@ -1262,7 +1278,7 @@ export class OrdersService {
   static async createManualShipment(
     orderId: string,
     adminId: string,
-    payload: { courier?: string; awb?: string; trackingUrl?: string }
+    payload: { courier?: string; awb?: string; trackingUrl?: string; expectedDate?: string; expected_date?: string }
   ): Promise<Record<string, unknown>> {
     const rawAwb = payload.awb ? String(payload.awb).trim() : "";
     if (!rawAwb || !isValidAwb(rawAwb)) {
@@ -1273,7 +1289,7 @@ export class OrdersService {
 
     const { data: order, error: orderErr } = await db
       .from("orders")
-      .select("id, stage, fulfilment_type, shipping_address")
+      .select("id, stage, fulfilment_type, address_id")
       .eq("id", orderId)
       .single();
 
@@ -1308,10 +1324,13 @@ export class OrdersService {
       }
     }
 
+    const expectedDate = (payload.expectedDate || payload.expected_date)?.trim() || undefined;
+
     const shipment = await OrdersRepository.upsertShipment(orderId, {
       courier,
       awb: rawAwb,
       tracking_url: trackingUrl,
+      expected_date: expectedDate,
     });
 
     return {
@@ -1320,6 +1339,7 @@ export class OrdersService {
       awb: rawAwb,
       courier,
       trackingUrl,
+      expectedDate,
       shipment,
       message: `Shipment tracking saved successfully with ${courier}.`,
     };
@@ -1344,8 +1364,10 @@ export class OrdersService {
    */
   static async syncShipmentTracking(shipment: Record<string, unknown>): Promise<{ synced: boolean; status: string }> {
     const awb = String(shipment.awb ?? "");
-    if (!awb || !isValidAwb(awb) || !isBlueDartConfigured()) {
-      return { synced: false, status: String(shipment.status ?? "unshipped") };
+    const courier = String(shipment.courier ?? "").toLowerCase();
+    const autoTracking = shipment.auto_tracking_enabled !== false;
+    if (!awb || !isValidAwb(awb) || !isBlueDartConfigured() || !autoTracking || courier !== "blue dart") {
+      return { synced: false, status: String(shipment.status ?? "shipped") };
     }
 
     try {
@@ -1417,12 +1439,13 @@ export class OrdersService {
   }
 
   /**
-   * Background batch job: Syncs tracking for all active shipments (status NOT IN 'delivered', 'rto', 'cancelled').
+   * Background batch job: Syncs tracking for active automated shipments (status NOT IN 'delivered', 'rto', 'cancelled').
    */
   static async syncAllActiveShipmentsTracking(): Promise<{ totalProcessed: number; syncedCount: number }> {
     const { data: activeShipments, error } = await db
       .from("shipments")
       .select("*")
+      .eq("auto_tracking_enabled", true)
       .not("status", "in", '("delivered","rto","cancelled")');
 
     if (error || !activeShipments) {

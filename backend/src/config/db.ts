@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import ws from "ws";
 import { getParsedEnv } from "./env.js";
 
 let cachedDbClient: SupabaseClient | null = null;
@@ -21,6 +22,9 @@ export function getDb(): SupabaseClient {
         persistSession: false,
         autoRefreshToken: false,
       },
+      realtime: {
+        transport: ws as any,
+      },
     });
   }
   return cachedDbClient;
@@ -38,6 +42,9 @@ export function getAuthClient(): SupabaseClient {
       auth: {
         persistSession: false,
         autoRefreshToken: false,
+      },
+      realtime: {
+        transport: ws as any,
       },
     });
   }

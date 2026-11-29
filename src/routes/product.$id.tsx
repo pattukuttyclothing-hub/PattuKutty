@@ -1,10 +1,11 @@
 import { useState, useEffect, useMemo } from "react";
 import { createFileRoute, Link, notFound, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, AlertCircle, Heart, MessageCircle, Minus, Plus, Share2, ShoppingBag, Sparkles } from "lucide-react";
+import { toast } from "sonner";
 import { PageShell, PageHeader, ComingSoonView, NoInternetConnectionView } from "@/components/shared/Page";
 import { ProductGallery } from "@/components/shared/ProductGallery";
 import { ProductCard } from "@/components/boutique/ProductCard";
-import { findCategory, findSub, isFrocksCategory, isHalfSareeCategory, isPattuPaavadaiCategory, isSalwarReadymadeCategory, isSalwarMaterialCategory, isSareeCategory, isBlouseCategory, blouseSizes, type Product } from "@/data/boutique";
+import { findCategory, findSub, isFrocksCategory, isHalfSareeCategory, isPattuPaavadaiCategory, isSalwarReadymadeCategory, isSalwarMaterialCategory, isSareeCategory, isBlouseCategory, blouseSizes, type Product, type ProductColour } from "@/data/boutique";
 import { fetchProductById } from "@/lib/api/catalogue";
 import { abs, absImage, BRAND, breadcrumbJsonLd, seoDescription, seoTitle, socialMeta } from "@/lib/seo";
 import { inr, orderWaLink, useCart } from "@/lib/cart";
@@ -96,8 +97,30 @@ function ProductPage() {
   const relatedRes = useProductsBySubCategory(categorySlug, (isSaree || isBlouse) ? "" : subCategorySlug);
 
   const [size, setSize] = useState<string>((isSaree || isSalwarMaterial) ? "Standard" : isBlouse ? "38" : "");
+  const [selectedColour, setSelectedColour] = useState<ProductColour | null>(null);
   const [showBlouseSizeGuide, setShowBlouseSizeGuide] = useState<boolean>(false);
   const [qty, setQty] = useState<number>(1);
+
+  useEffect(() => {
+    setSelectedColour(null);
+  }, [product?.id]);
+
+  const availableColours = useMemo(() => {
+    if (!product?.hasColourVariants || !Array.isArray(product.colours)) return [];
+    return product.colours.filter((c) => c && c.name && c.isActive !== false);
+  }, [product?.hasColourVariants, product?.colours]);
+
+  const displayImages = useMemo(() => {
+    const base = product?.images?.length
+      ? product.images
+      : product?.image
+        ? [product.image]
+        : [];
+    if (selectedColour?.imageUrl) {
+      return [selectedColour.imageUrl, ...base.filter((url) => url !== selectedColour.imageUrl)];
+    }
+    return base;
+  }, [product?.images, product?.image, selectedColour?.imageUrl]);
 
   // Filter available variants strictly from backend variant stock/availability
   const availableVariants = useMemo(() => {
@@ -221,28 +244,36 @@ function ProductPage() {
   const selectedSize = (isSaree || isSalwarMaterial) ? "Standard" : (size || uniqueAvailableSizes[0] || "S");
 
   const handleAddToCart = () => {
+    if (availableColours.length > 0 && !selectedColour) {
+      toast.error("Please select a colour before adding to bag.");
+      return;
+    }
     gate(() => {
       add({
         id: activeProduct.id,
         name: activeProduct.name,
-        image: activeProduct.image || (activeProduct.images && activeProduct.images[0]) || "",
+        image: selectedColour?.imageUrl || activeProduct.image || (activeProduct.images && activeProduct.images[0]) || "",
         price: activeProduct.price,
         size: selectedSize,
-        colour: "Design Colour",
+        colour: selectedColour?.name || "Design Colour",
         qty,
       });
     });
   };
 
   const handleBuyNow = () => {
+    if (availableColours.length > 0 && !selectedColour) {
+      toast.error("Please select a colour before proceeding.");
+      return;
+    }
     gate(() => {
       add({
         id: activeProduct.id,
         name: activeProduct.name,
-        image: activeProduct.image || (activeProduct.images && activeProduct.images[0]) || "",
+        image: selectedColour?.imageUrl || activeProduct.image || (activeProduct.images && activeProduct.images[0]) || "",
         price: activeProduct.price,
         size: selectedSize,
-        colour: "Design Colour",
+        colour: selectedColour?.name || "Design Colour",
         qty,
       });
       void navigate({ to: "/checkout" });
@@ -293,7 +324,7 @@ function ProductPage() {
           <div className="grid gap-8 lg:grid-cols-12 lg:gap-12">
             <div className="lg:col-span-6 lg:sticky lg:top-28 self-start">
               <ProductGallery
-                images={activeProduct.images || [activeProduct.image]}
+                images={displayImages}
                 alt={activeProduct.name}
                 isSoldOut={isSoldOut}
                 overlay={
@@ -672,6 +703,49 @@ function ProductPage() {
                 </div>
               )}
 
+              {/* Colour Selection (shown only when admin enabled colour availability) */}
+              {availableColours.length > 0 ? (
+                <div className="mt-6">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold tracking-[0.12em] text-foreground uppercase">
+                      Select Colour
+                      {selectedColour ? (
+                        <span className="ml-2 font-medium normal-case tracking-normal text-primary">
+                          · {selectedColour.name}
+                        </span>
+                      ) : null}
+                    </label>
+                    {!selectedColour ? (
+                      <span className="text-[0.7rem] text-muted-foreground">Tap a colour to choose</span>
+                    ) : null}
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {availableColours.map((c) => {
+                      const isSelected = selectedColour?.name.toLowerCase() === c.name.toLowerCase();
+                      return (
+                        <button
+                          key={c.name}
+                          type="button"
+                          onClick={() => setSelectedColour(c)}
+                          aria-pressed={isSelected}
+                          className={`inline-flex items-center gap-2 rounded-full border py-1.5 pr-3.5 pl-2 text-xs transition-all cursor-pointer ${
+                            isSelected
+                              ? "border-primary bg-primary text-primary-foreground font-semibold shadow-soft ring-2 ring-primary/20"
+                              : "border-border bg-card text-foreground hover:bg-secondary hover:border-primary/40"
+                          }`}
+                        >
+                          <span
+                            className="h-5 w-5 shrink-0 rounded-full border border-black/15"
+                            style={{ backgroundColor: c.hex }}
+                          />
+                          <span>{c.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
               {/* Quantity */}
               <div className="mt-6">
                 <label className="text-xs font-semibold tracking-[0.12em] text-foreground uppercase">
@@ -750,7 +824,7 @@ function ProductPage() {
                     </div>
 
                     <a
-                      href={orderWaLink([{ key: activeProduct.id, id: activeProduct.id, name: activeProduct.name, image: activeProduct.image || "", price: activeProduct.price, size: selectedSize, colour: "Original Colour", qty }])}
+                      href={orderWaLink([{ key: activeProduct.id, id: activeProduct.id, name: activeProduct.name, image: selectedColour?.imageUrl || activeProduct.image || "", price: activeProduct.price, size: selectedSize, colour: selectedColour?.name || "Original Colour", qty }])}
                       target="_blank"
                       rel="noreferrer"
                       className="flex w-full items-center justify-center gap-2 rounded-full border border-border bg-secondary/60 py-3 text-xs font-semibold text-secondary-foreground hover:bg-secondary"

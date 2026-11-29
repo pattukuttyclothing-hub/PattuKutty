@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { AlertTriangle, ArrowRight, IndianRupee, PackageCheck, Scissors } from "lucide-react";
+import { AlertTriangle, ArrowRight, IndianRupee, Package, PackageCheck, Scissors, Truck } from "lucide-react";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { OrderCard, ProductCard, RequestCard } from "@/components/admin/cards";
 import { isProductSoldOut, useAdmin, type RequestStatus } from "@/lib/admin-store";
@@ -71,6 +71,10 @@ function Dashboard() {
   const needsAttention = products.filter((p) => (p?.variants ?? []).some((v) => !v.available) || isProductSoldOut(p));
   const openRequests = requests.filter((r) => r.status === "submitted" || r.status === "under_review");
   const toPack = orders.filter((o) => o.stage === "placed" || o.stage === "confirmed");
+  const packedAwaitingHandover = orders.filter((o) => (o.stage as string) === "packed");
+  const shippedInTransit = orders.filter(
+    (o) => o.stage === "shipped" || (o.stage as string) === "handed_to_courier" || (o.stage as string) === "in_transit"
+  );
 
   const now = new Date();
   const currentMonth = now.getMonth();
@@ -107,6 +111,20 @@ function Dashboard() {
       note: `${toPack.filter((o) => o.isCustom).length} custom pieces on the table`,
     },
     {
+      to: "/orders",
+      icon: Package,
+      value: String(packedAwaitingHandover.length),
+      label: "Packed — Need handover",
+      note: "Enter AWB & dispatch parcel",
+    },
+    {
+      to: "/orders",
+      icon: Truck,
+      value: String(shippedInTransit.length),
+      label: "Dispatched & in transit",
+      note: "Pending delivery mark",
+    },
+    {
       to: "/products",
       icon: AlertTriangle,
       value: String(needsAttention.length),
@@ -139,7 +157,7 @@ function Dashboard() {
         </header>
 
         {/* stat tiles */}
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {stats.map((s) => {
             const Icon = s.icon;
             return (

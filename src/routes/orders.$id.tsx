@@ -45,9 +45,18 @@ async function cancelOrderApi(orderId: string, reason: string): Promise<Cancella
 
 /** Cancel section — only shown when order is in a cancellable state */
 function CancelSection({ order, onCancelled }: { order: Order; onCancelled: () => void }) {
-  const cancellableStages = ["placed", "measuring", "stitching", "quality-check", "packed"];
+  const cancellableStages = [
+    "placed",
+    "confirmed",
+    "in_production",
+    "qc",
+    "packed",
+    "measuring",
+    "stitching",
+    "quality-check",
+  ];
   const isCancellable = Boolean(order?.status && cancellableStages.includes(order.status));
-  const isShipped = order.status === "shipped" || order.status === "in-transit" || order.status === "out-for-delivery";
+  const isShipped = order.status === "shipped" || order.status === "handed_to_courier" || order.status === "in_transit";
 
   const [confirming, setConfirming] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -425,10 +434,17 @@ function OrderTrackingPage() {
   const steps = getStepsForOrder(order.deliveryType);
   const currentStepIdx = stepIndex(order.status, steps);
   const currentStep = stepFor(order.status, steps);
-  const isShipped = order.status === "shipped" || order.status === "in-transit" || order.status === "out-for-delivery" || order.status === "delivered";
-  const effectiveAwb = liveTracking?.awb || order.awb;
-  const effectiveCourier = liveTracking?.shipment?.courier || (order as any).shipment?.courier || (order as any).courier || "ST Courier";
-  const effectiveTrackingUrl = liveTracking?.shipment?.trackingUrl || order.trackingUrl || (order as any).tracking_url || (effectiveAwb ? `https://stcourier.com/track/` : undefined);
+  const isShipped = order.status === "shipped" || order.status === "handed_to_courier" || order.status === "in_transit" || order.status === "delivered";
+  const effectiveAwb = liveTracking?.awb || order.awb || (order as any).shipment?.awb;
+  const effectiveCourier = liveTracking?.shipment?.courier || (order as any).shipment?.courier || (order as any).courier || "Courier Partner";
+  const effectiveTrackingUrl = liveTracking?.shipment?.trackingUrl || order.trackingUrl || (order as any).shipment?.tracking_url || (order as any).tracking_url || (effectiveAwb ? `https://stcourier.com/track/` : undefined);
+  const effectiveExpectedDate: string | undefined =
+    liveTracking?.shipment?.expectedDate ||
+    (order as any).shipment?.expected_date ||
+    (order as any).shipment?.expectedDate ||
+    (order as any).expected_date ||
+    (order as any).expectedDate ||
+    undefined;
   const displayScans = (liveTracking?.scans && liveTracking.scans.length > 0) ? liveTracking.scans : order.scans;
 
   const copyPaymentRef = () => {
@@ -541,66 +557,88 @@ function OrderTrackingPage() {
               </div>
             </div>
 
-            {/* Courier Dispatch & Tracking Card — ONLY shown for doorstep orders when shipped/AWB present */}
-            {!isPickup && (isShipped || effectiveAwb) ? (
+
+            {/* Courier Dispatch & Tracking Card — shown for doorstep orders once handed to courier */}
+            {!isPickup && isShipped ? (
               <div className="rounded-3xl border border-primary/25 bg-secondary/20 p-6 shadow-soft space-y-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Truck className="h-5 w-5 text-primary" />
-                    <h2 className="font-display text-lg font-semibold text-foreground">Shipment Tracking</h2>
+                    <h2 className="font-display text-lg font-semibold text-foreground">Shipment Info</h2>
                   </div>
                   <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
                     {effectiveCourier}
                   </span>
                 </div>
 
-                {liveTracking?.statusDescription ? (
-                  <div className="rounded-2xl border border-primary/20 bg-secondary/50 p-3.5 text-xs text-foreground">
-                    <span className="font-semibold">Tracking Status: </span>
-                    {liveTracking.statusDescription}
+                {/* No AWB yet — will be informed soon */}
+                {!effectiveAwb ? (
+                  <div className="rounded-2xl border border-amber-300/50 bg-amber-50/60 p-4 text-xs text-amber-800">
+                    <p className="font-semibold mb-0.5">Tracking details will be updated soon</p>
+                    <p className="text-amber-700 leading-relaxed">
+                      Your parcel has been handed to <span className="font-medium">{effectiveCourier}</span>.
+                      The tracking number will be shared here once the courier provides it. You can also contact us on WhatsApp for updates.
+                    </p>
                   </div>
-                ) : null}
+                ) : (
+                  <>
+                    {liveTracking?.statusDescription ? (
+                      <div className="rounded-2xl border border-primary/20 bg-secondary/50 p-3.5 text-xs text-foreground">
+                        <span className="font-semibold">Tracking Status: </span>
+                        {liveTracking.statusDescription}
+                      </div>
+                    ) : null}
 
-                <div className="grid gap-3 sm:grid-cols-2 rounded-2xl bg-card p-4">
-                  <div>
-                    <p className="text-[0.65rem] tracking-[0.1em] text-muted-foreground uppercase">Delivery Partner</p>
-                    <p className="text-sm font-semibold text-foreground">{effectiveCourier}</p>
-                  </div>
-                  <div>
-                    <p className="text-[0.65rem] tracking-[0.1em] text-muted-foreground uppercase">Tracking / AWB Number</p>
-                    <div className="flex items-center gap-2 mt-0.5">
-                      <p className="font-mono text-sm font-semibold text-foreground">{effectiveAwb || "Pending handover"}</p>
-                      {effectiveAwb ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void navigator.clipboard.writeText(effectiveAwb);
-                            toast.success("Tracking number copied!");
-                          }}
-                          className="inline-flex items-center gap-1 rounded-md bg-secondary px-2 py-0.5 text-[0.68rem] font-medium text-foreground hover:bg-secondary/80 transition"
-                          title="Copy tracking number"
-                        >
-                          <Copy className="h-3 w-3" /> Copy
-                        </button>
+                    <div className="grid gap-3 sm:grid-cols-2 rounded-2xl bg-card p-4">
+                      <div>
+                        <p className="text-[0.65rem] tracking-[0.1em] text-muted-foreground uppercase">Delivery Partner</p>
+                        <p className="text-sm font-semibold text-foreground">{effectiveCourier}</p>
+                      </div>
+                      <div>
+                        <p className="text-[0.65rem] tracking-[0.1em] text-muted-foreground uppercase">Tracking / AWB Number</p>
+                        <div className="flex items-center gap-2 mt-0.5">
+                          <p className="font-mono text-sm font-semibold text-foreground">{effectiveAwb}</p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(effectiveAwb);
+                              toast.success("Tracking number copied!");
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md bg-secondary px-2 py-0.5 text-[0.68rem] font-medium text-foreground hover:bg-secondary/80 transition"
+                            title="Copy tracking number"
+                          >
+                            <Copy className="h-3 w-3" /> Copy
+                          </button>
+                        </div>
+                      </div>
+                      {effectiveExpectedDate ? (
+                        <div className="sm:col-span-2">
+                          <p className="text-[0.65rem] tracking-[0.1em] text-muted-foreground uppercase">Estimated Delivery</p>
+                          <p className="text-sm font-semibold text-foreground">
+                            {new Date(effectiveExpectedDate).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                          </p>
+                        </div>
                       ) : null}
                     </div>
-                  </div>
-                </div>
 
-                {effectiveTrackingUrl ? (
-                  <a
-                    href={effectiveTrackingUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-primary py-3.5 text-sm font-semibold text-primary-foreground shadow-soft transition-transform hover:scale-[1.01]"
-                  >
-                    <ExternalLink className="h-4 w-4" /> Track on {effectiveCourier} Portal
-                  </a>
-                ) : null}
+                    {effectiveTrackingUrl ? (
+                      <a
+                        href={effectiveTrackingUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-primary py-3.5 text-sm font-semibold text-primary-foreground shadow-soft transition-transform hover:scale-[1.01]"
+                      >
+                        <ExternalLink className="h-4 w-4" /> Track on {effectiveCourier} Portal
+                      </a>
+                    ) : null}
+                  </>
+                )}
               </div>
             ) : null}
 
+
             {/* Scans timeline */}
+
             {displayScans && displayScans.length > 0 ? (
               <div className="rounded-3xl border border-border bg-card p-6 shadow-soft">
                 <div className="flex items-center justify-between">
@@ -649,7 +687,7 @@ function OrderTrackingPage() {
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-semibold text-foreground truncate">{name}</p>
                         <p className="text-xs text-muted-foreground">
-                          Size {size} · Qty {qty}
+                          Size {size}{it.colour && it.colour !== "Design Colour" ? ` · ${it.colour}` : ""} · Qty {qty}
                         </p>
                       </div>
                       <span className="text-sm font-semibold text-foreground">{inr(unitPrice * qty)}</span>

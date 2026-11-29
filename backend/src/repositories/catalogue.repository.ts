@@ -288,12 +288,17 @@ export class CatalogueRepository {
       }
       const dedupedProducts = Array.from(uniqueMap.values()).slice(0, 8);
 
+      const productIds = dedupedProducts.map((p: any) => String(p.id)).filter(Boolean);
+      const coloursMap = await this.fetchProductColoursMap(productIds, true);
+
       return dedupedProducts.map((p: any) => {
         const imgArr = Array.isArray(p.images)
           ? p.images
               .sort((a: any, b: any) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
               .map((i: any) => (typeof i === "string" ? i : i.url))
           : [];
+        const hasColourVariants = Boolean(p.has_colour_variants);
+        const colours = hasColourVariants ? (coloursMap.get(String(p.id)) ?? []) : [];
         return {
           id: p.id,
           name: p.name,
@@ -311,6 +316,9 @@ export class CatalogueRepository {
           deliveryCharge: p.delivery_charge ?? 0,
           soldOut: Boolean(p.sold_out),
           sold_out: Boolean(p.sold_out),
+          hasColourVariants,
+          has_colour_variants: hasColourVariants,
+          colours,
           avgRating: Number(p.avg_rating ?? 0),
           avg_rating: Number(p.avg_rating ?? 0),
           reviewCount: Number(p.review_count ?? 0),
@@ -370,6 +378,9 @@ export class CatalogueRepository {
         throw new Error(error?.message || "Failed to fetch products from database");
       }
 
+      const productIds = data.map((p) => String(p.id)).filter(Boolean);
+      const coloursMap = await this.fetchProductColoursMap(productIds, true);
+
       return data.map((p) => {
         const imgArr = Array.isArray(p.images)
           ? p.images
@@ -392,6 +403,8 @@ export class CatalogueRepository {
           p.sold_out ||
           (varArr.length > 0 && !varArr.some((v: { available: boolean; stockQty: number }) => v.available && (v.stockQty ?? 0) > 0))
         );
+        const hasColourVariants = Boolean(p.has_colour_variants);
+        const colours = hasColourVariants ? (coloursMap.get(String(p.id)) ?? []) : [];
 
         return {
           id: p.id,
@@ -413,6 +426,9 @@ export class CatalogueRepository {
           is_active: p.is_active ?? true,
           soldOut: isSoldOut,
           sold_out: isSoldOut,
+          hasColourVariants,
+          has_colour_variants: hasColourVariants,
+          colours,
           avgRating: Number(p.avg_rating ?? 0),
           avg_rating: Number(p.avg_rating ?? 0),
           reviewCount: Number(p.review_count ?? 0),
@@ -464,6 +480,9 @@ export class CatalogueRepository {
         p.sold_out ||
         (varArr.length > 0 && !varArr.some((v: { available: boolean; stockQty: number }) => v.available && (v.stockQty ?? 0) > 0))
       );
+      const hasColourVariants = Boolean(p.has_colour_variants);
+      const coloursMap = await this.fetchProductColoursMap([String(p.id)], true);
+      const colours = hasColourVariants ? (coloursMap.get(String(p.id)) ?? []) : [];
 
       return {
         id: p.id,
@@ -485,6 +504,9 @@ export class CatalogueRepository {
         is_active: p.is_active ?? true,
         soldOut: isSoldOut,
         sold_out: isSoldOut,
+        hasColourVariants,
+        has_colour_variants: hasColourVariants,
+        colours,
         avgRating: Number(p.avg_rating ?? 0),
         avg_rating: Number(p.avg_rating ?? 0),
         reviewCount: Number(p.review_count ?? 0),
@@ -615,6 +637,92 @@ export class CatalogueRepository {
 
   private static isUUID(val: string): boolean {
     return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(val);
+  }
+
+  private static normalizeHex(hex: unknown): string {
+    const raw = String(hex || "").trim();
+    return /^#[0-9a-fA-F]{6}$/.test(raw) ? raw.toUpperCase() : "#C9A227";
+  }
+
+  private static async fetchProductColoursMap(
+    productIds: string[],
+    onlyActive = false
+  ): Promise<Map<string, Array<{ id?: string; name: string; hex: string; imageUrl: string | null; isActive: boolean; sortOrder: number }>>> {
+    const map = new Map<string, Array<{ id?: string; name: string; hex: string; imageUrl: string | null; isActive: boolean; sortOrder: number }>>();
+    if (!productIds.length) return map;
+    try {
+      let query = db
+        .from("product_colours")
+        .select("*")
+        .in("product_id", productIds)
+        .order("sort_order", { ascending: true });
+      if (onlyActive) {
+        query = query.eq("is_active", true);
+      }
+      const { data, error } = await query;
+      if (error || !data) return map;
+      for (const row of data) {
+        const pid = String(row.product_id);
+        const list = map.get(pid) ?? [];
+        list.push({
+          id: row.id,
+          name: String(row.name),
+          hex: String(row.hex || "#C9A227"),
+          imageUrl: row.image_url ? String(row.image_url) : null,
+          isActive: row.is_active !== false,
+          sortOrder: Number(row.sort_order ?? 0),
+        });
+        map.set(pid, list);
+      }
+    } catch {
+      // Non-fatal fallback if product_colours table is not yet migrated
+    }
+    return map;
+  }
+
+  private static async syncProductColours(productId: string, rawColours: unknown[]) {
+    const deduped = new Map<string, { name: string; hex: string; image_url: string | null; is_active: boolean; sort_order: number }>();
+    rawColours.forEach((raw, idx) => {
+      if (!raw || typeof raw !== "object") return;
+      const c = raw as Record<string, unknown>;
+      const name = String(c.name || "").trim().slice(0, 40);
+      if (!name) return;
+      const key = name.toLowerCase();
+      if (deduped.has(key)) return;
+      const rawUrl = c.imageUrl !== undefined ? c.imageUrl : c.image_url;
+      const imageUrl = typeof rawUrl === "string" && rawUrl.trim() && !rawUrl.startsWith("data:") ? rawUrl.trim() : null;
+      deduped.set(key, {
+        name,
+        hex: this.normalizeHex(c.hex),
+        image_url: imageUrl,
+        is_active: c.isActive !== false && c.is_active !== false,
+        sort_order: idx,
+      });
+    });
+
+    const { error: delErr } = await db.from("product_colours").delete().eq("product_id", productId);
+    if (delErr) {
+      throw new Error(`Failed to update product colours: ${delErr.message}`);
+    }
+
+    const rows = Array.from(deduped.values()).map((c) => ({
+      product_id: productId,
+      ...c,
+    }));
+
+    if (rows.length > 0) {
+      const { error: insErr } = await db.from("product_colours").insert(rows);
+      if (insErr) {
+        throw new Error(`Failed to save product colours: ${insErr.message}`);
+      }
+
+      // Register newly created colour swatches into global colours lookup table for future searches
+      for (const row of rows) {
+        await db
+          .from("colours")
+          .upsert({ name: row.name, hex: row.hex, is_active: true }, { onConflict: "name", ignoreDuplicates: true });
+      }
+    }
   }
 
   private static async resolveCategoryUuid(catIdOrSlug?: string): Promise<string | null> {
@@ -803,6 +911,9 @@ export class CatalogueRepository {
       const { data, error } = await query.order("created_at", { ascending: false });
       if (error || !data) return [];
 
+      const productIds = data.map((p) => String(p.id)).filter(Boolean);
+      const coloursMap = await this.fetchProductColoursMap(productIds, false);
+
       return data.map((p) => {
         const imgArr = Array.isArray(p.images)
           ? p.images.sort((a: { sort_order?: number }, b: { sort_order?: number }) => (a.sort_order ?? 0) - (b.sort_order ?? 0)).map((i: { url: string }) => i.url)
@@ -839,6 +950,8 @@ export class CatalogueRepository {
           deliveryCharge: p.delivery_charge ?? 0,
           isActive: p.is_active ?? true,
           soldOut: isSoldOut,
+          hasColourVariants: Boolean(p.has_colour_variants),
+          colours: coloursMap.get(String(p.id)) ?? [],
           avgRating: Number(p.avg_rating ?? 0),
           avg_rating: Number(p.avg_rating ?? 0),
           reviewCount: Number(p.review_count ?? 0),
@@ -884,6 +997,7 @@ export class CatalogueRepository {
         p.sold_out ||
         (varArr.length > 0 && !varArr.some((v: { available: boolean; stockQty: number }) => v.available && (v.stockQty ?? 0) > 0))
       );
+      const coloursMap = await this.fetchProductColoursMap([String(p.id)], false);
 
       return {
         id: p.id,
@@ -900,6 +1014,8 @@ export class CatalogueRepository {
         deliveryCharge: p.delivery_charge ?? 0,
         isActive: p.is_active ?? true,
         soldOut: isSoldOut,
+        hasColourVariants: Boolean(p.has_colour_variants),
+        colours: coloursMap.get(String(p.id)) ?? [],
         avgRating: Number(p.avg_rating ?? 0),
         avg_rating: Number(p.avg_rating ?? 0),
         reviewCount: Number(p.review_count ?? 0),
@@ -962,6 +1078,11 @@ export class CatalogueRepository {
         }
       }
       if (productPayload.isActive !== undefined) updateData.is_active = Boolean(productPayload.isActive);
+      if (productPayload.hasColourVariants !== undefined) {
+        updateData.has_colour_variants = Boolean(productPayload.hasColourVariants);
+      } else if (productPayload.has_colour_variants !== undefined) {
+        updateData.has_colour_variants = Boolean(productPayload.has_colour_variants);
+      }
       if (catUuid) updateData.category_id = catUuid;
       if (subUuid) {
         updateData.sub_category_id = subUuid;
@@ -1066,6 +1187,11 @@ export class CatalogueRepository {
           }
         }
 
+        // Handle colour variants update if provided
+        if (Array.isArray(productPayload.colours)) {
+          await this.syncProductColours(productId, productPayload.colours);
+        }
+
         const reFetched = await this.getProductAdminById(productId);
         if (reFetched) return reFetched;
 
@@ -1151,6 +1277,13 @@ export class CatalogueRepository {
           ? Number(payload.delivery_charge)
           : 0;
 
+      const hasColourVariants =
+        typeof payload.hasColourVariants === "boolean"
+          ? payload.hasColourVariants
+          : typeof payload.has_colour_variants === "boolean"
+            ? payload.has_colour_variants
+            : Array.isArray(payload.colours) && payload.colours.length > 0;
+
       const insertData: Record<string, unknown> = {
         slug: slugStr,
         name: rawName,
@@ -1165,6 +1298,7 @@ export class CatalogueRepository {
         delivery_charge: delCharge,
         sold_out: false,
         is_active: payload.isActive !== undefined ? Boolean(payload.isActive) : true,
+        has_colour_variants: hasColourVariants,
       };
 
       const { data: product, error } = await db
@@ -1249,6 +1383,11 @@ export class CatalogueRepository {
         }
       }
 
+      // Handle initial colour variants if provided
+      if (Array.isArray(payload.colours) && payload.colours.length > 0) {
+        await this.syncProductColours(product.id, payload.colours);
+      }
+
       const reFetched = await this.getProductAdminById(product.id);
       if (reFetched) return reFetched;
 
@@ -1279,6 +1418,7 @@ export class CatalogueRepository {
     try {
       const pid = this.isUUID(id) ? id : (await db.from("products").select("id").eq("slug", id).single()).data?.id;
       if (pid) {
+        await db.from("product_colours").delete().eq("product_id", pid);
         await db.from("product_images").delete().eq("product_id", pid);
         await db.from("product_variants").delete().eq("product_id", pid);
         await db.from("products").delete().eq("id", pid);

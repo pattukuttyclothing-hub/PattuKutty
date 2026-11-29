@@ -54,6 +54,8 @@ export type Order = {
   deliveryType: DeliveryType;
   awb: string;
   trackingUrl?: string | undefined;
+  courier?: string | undefined;
+  shipment?: Record<string, unknown> | undefined;
   scans: Scan[];
   custom: boolean;
   requestId: string | null;
@@ -170,6 +172,7 @@ export function mapOrder(row: Row): Order {
   );
   const shipping = mapAddress((row["shipping_address"] ?? row["shipping"] ?? row["address"]) as Record<string, unknown>);
   const deliveryType = (
+    row["fulfilment_type"] === "store_pickup" ||
     row["delivery_type"] === "store_pickup" ||
     row["fulfilment"] === "store_pickup" ||
     row["deliveryType"] === "store_pickup"
@@ -177,12 +180,16 @@ export function mapOrder(row: Row): Order {
       : "doorstep"
   ) as DeliveryType;
 
-  const storedStatus = String(
+  const rawStage = String(
     row["stage"] ?? row["status"] ?? row["order_status"] ?? "placed"
-  ) as OrderStatus;
+  );
+  // Normalize handed_to_courier from database to shipped for customer stepper
+  const storedStatus = (rawStage === "handed_to_courier" ? "shipped" : rawStage) as OrderStatus;
 
   const status = derivedStatus(createdAt, storedStatus, deliveryType);
-  const awb = String(row["awb"] ?? row["tracking_awb"] ?? "");
+  const rawShipment = (Array.isArray(row["shipment"]) ? row["shipment"][0] : row["shipment"]) as Record<string, unknown> | undefined;
+  const awb = String(row["awb"] ?? row["tracking_awb"] ?? rawShipment?.["awb"] ?? "");
+  const trackingUrl = (rawShipment?.["tracking_url"] as string) || (rawShipment?.["trackingUrl"] as string) || (row["tracking_url"] as string) || (row["trackingUrl"] as string) || (awb ? "https://stcourier.com/track/" : undefined);
   const paymentRef =
     (row["razorpay_payment_id"] as string) ||
     (row["payment_ref"] as string) ||
@@ -225,7 +232,9 @@ export function mapOrder(row: Row): Order {
     status,
     deliveryType,
     awb,
-    trackingUrl: awb ? blueDartTrackingUrl(awb) : undefined,
+    trackingUrl,
+    courier: (rawShipment?.["courier"] as string) || (row["courier"] as string) || "ST Courier",
+    shipment: rawShipment,
     scans: buildScans(createdAt, status, shipping?.city ?? "Coimbatore", shipping?.state ?? "TN", deliveryType),
     custom: Boolean(row["is_custom"] ?? row["custom"]),
     requestId: typeof row["request_id"] === "string" ? row["request_id"] : typeof row["requestId"] === "string" ? row["requestId"] : null,

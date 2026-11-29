@@ -1,5 +1,5 @@
 import { apiFetch, API_BASE_URL } from "./client";
-import type { AdminProduct, Variant } from "@/lib/admin-store";
+import type { AdminProduct, ProductColour, Variant } from "@/lib/admin-store";
 import type { Category } from "@/data/boutique";
 import { supabase } from "@/lib/supabase";
 
@@ -18,6 +18,8 @@ export interface CreateProductPayload {
   deliveryCharge?: number;
   soldOut?: boolean;
   isActive?: boolean;
+  hasColourVariants?: boolean;
+  colours?: ProductColour[];
   images?: string[];
   variants?: Variant[];
 }
@@ -38,8 +40,27 @@ export interface UpdateProductPayload {
   deliveryCharge?: number;
   soldOut?: boolean;
   isActive?: boolean;
+  hasColourVariants?: boolean;
+  colours?: ProductColour[];
   images?: string[];
   variants?: Variant[];
+}
+
+export interface AdminColourMeta {
+  id?: number;
+  name: string;
+  hex: string;
+  is_active?: boolean;
+}
+
+export async function fetchAdminMeta(): Promise<{ colours: AdminColourMeta[] }> {
+  try {
+    const res = await apiFetch<ApiResponse<{ colours?: AdminColourMeta[] }>>("/admin/meta");
+    const data = "data" in res ? res.data : (res as { colours?: AdminColourMeta[] });
+    return { colours: Array.isArray(data?.colours) ? data.colours : [] };
+  } catch {
+    return { colours: [] };
+  }
 }
 
 interface ApiResponse<T> {

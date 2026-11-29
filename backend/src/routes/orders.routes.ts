@@ -153,8 +153,19 @@ ordersRouter.patch("/admin/orders/:id/stage", requireAuth, requireAdmin, async (
 ordersRouter.post("/admin/orders/:id/shipments", requireAuth, requireAdmin, async (req, res, next) => {
   try {
     const adminId = (req as unknown as { user: { id: string } }).user.id;
-    const { courier, awb, trackingUrl } = req.body as { courier?: string; awb?: string; trackingUrl?: string };
-    const data = await OrdersService.createManualShipment(p(req.params.id), adminId, { courier, awb, trackingUrl });
+    const { courier, awb, trackingUrl, expectedDate, expected_date } = req.body as {
+      courier?: string;
+      awb?: string;
+      trackingUrl?: string;
+      expectedDate?: string;
+      expected_date?: string;
+    };
+    const data = await OrdersService.createManualShipment(p(req.params.id), adminId, {
+      courier,
+      awb,
+      trackingUrl,
+      expectedDate: expectedDate || expected_date,
+    });
     res.status(200).json({ success: true, data });
   } catch (err) { next(err); }
 });

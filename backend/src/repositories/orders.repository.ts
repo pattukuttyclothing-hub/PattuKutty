@@ -432,7 +432,7 @@ export class OrdersRepository {
   static async getOrdersByCustomer(customerId: string) {
     const { data, error } = await db
       .from("orders")
-      .select("*, items:order_items(*), address:addresses(*)")
+      .select("*, items:order_items(*), shipment:shipments(*), address:addresses(*)")
       .eq("customer_id", customerId)
       .order("created_at", { ascending: false });
     if (error) throw error;
@@ -619,14 +619,15 @@ export class OrdersRepository {
     courier: string;
     awb: string;
     tracking_url?: string;
+    expected_date?: string;
   }) {
-    // 1. Advance order stage to 'handed_to_courier' first so enforce_shipment_eligibility trigger passes
+    // 1. Advance order stage to 'handed_to_courier' (canonical database stage in order_stages)
     const { error: stageErr } = await db
       .from("orders")
       .update({ stage: "handed_to_courier", updated_at: new Date().toISOString() })
       .eq("id", orderId);
     if (stageErr) {
-      // In case DB uses 'shipped' instead of 'handed_to_courier'
+      // Fallback in case schema was migrated to 'shipped'
       await db
         .from("orders")
         .update({ stage: "shipped", updated_at: new Date().toISOString() })
@@ -648,7 +649,8 @@ export class OrdersRepository {
           courier: payload.courier,
           awb: payload.awb,
           tracking_url: payload.tracking_url ?? null,
-          status: "shipped",
+          expected_date: payload.expected_date ?? null,
+          status: "created",
           handed_over_at: new Date().toISOString(),
         })
         .eq("id", existing.id)
@@ -665,8 +667,9 @@ export class OrdersRepository {
           awb: payload.awb,
           service: "Standard Delivery",
           tracking_url: payload.tracking_url ?? null,
+          expected_date: payload.expected_date ?? null,
           handed_over_at: new Date().toISOString(),
-          status: "shipped",
+          status: "created",
         })
         .select()
         .single();
@@ -675,12 +678,20 @@ export class OrdersRepository {
     }
 
     // 3. Record stage event
-    await db.from("order_stage_events").insert({
+    const { error: eventErr } = await db.from("order_stage_events").insert({
       order_id: orderId,
       stage: "handed_to_courier",
       changed_by: null,
       created_at: new Date().toISOString(),
     }).maybeSingle();
+    if (eventErr) {
+      await db.from("order_stage_events").insert({
+        order_id: orderId,
+        stage: "shipped",
+        changed_by: null,
+        created_at: new Date().toISOString(),
+      }).maybeSingle();
+    }
 
     return shipmentData;
   }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useRef } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Save, Share2, Upload, X, AlertTriangle, CheckCircle2, Loader2, RefreshCw, Trash2, Sparkles, ChevronLeft, ChevronRight, Star, GripVertical, ArrowLeftRight } from "lucide-react";
+import { ArrowLeft, Save, Share2, Upload, X, AlertTriangle, CheckCircle2, Loader2, RefreshCw, Trash2, Sparkles, ChevronLeft, ChevronRight, Star, GripVertical, ArrowLeftRight, Plus, Search, Palette, Check } from "lucide-react";
 import { toast } from "sonner";
 import { shareProduct } from "@/lib/share";
 import { AdminShell, PageHead } from "@/components/admin/AdminShell";
@@ -8,6 +8,7 @@ import { ProductGallery } from "@/components/shared/ProductGallery";
 import { DeleteConfirmationModal } from "@/components/shared/DeleteConfirmationModal";
 import {
   categories,
+  colourSwatches,
   findCategory,
   getAllSubCategories,
   getPermittedSizesForCategory,
@@ -22,8 +23,8 @@ import {
   type CategoryId,
   type SizeOption,
 } from "@/data/boutique";
-import { useAdmin, totalStock, isProductSoldOut, type AdminProduct } from "@/lib/admin-store";
-import { createProduct, updateProduct, uploadProductImage, deleteProductImage, fetchProducts, toggleSizeAvailability, deleteProduct as apiDeleteProduct } from "@/lib/api/catalogue";
+import { useAdmin, totalStock, isProductSoldOut, type AdminProduct, type ProductColour } from "@/lib/admin-store";
+import { createProduct, updateProduct, uploadProductImage, deleteProductImage, fetchProducts, toggleSizeAvailability, deleteProduct as apiDeleteProduct, fetchAdminMeta } from "@/lib/api/catalogue";
 import { ImageCropModal } from "@/components/shared/ImageCropModal";
 import { inr } from "@/lib/format";
 
@@ -79,6 +80,7 @@ function ProductEditor() {
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
   const replacementFileInputRef = useRef<HTMLInputElement | null>(null);
+  const colourFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isCreateMode = useMemo(
     () => id === "new" || id === "create" || id.startsWith("design-new"),
@@ -107,9 +109,36 @@ function ProductEditor() {
 
   // Crop State for Admin
   const [pendingAdminCropFile, setPendingAdminCropFile] = useState<File | null>(null);
-  const [adminCropMode, setAdminCropMode] = useState<"add" | "replace">("add");
+  const [adminCropMode, setAdminCropMode] = useState<"add" | "replace" | "colour">("add");
   const [adminCropQueue, setAdminCropQueue] = useState<File[]>([]);
   const [targetReplaceUrl, setTargetReplaceUrl] = useState<string | null>(null);
+  const [targetColourName, setTargetColourName] = useState<string | null>(null);
+
+  // Colour Availability State
+  const [metaColours, setMetaColours] = useState<{ name: string; hex: string }[]>(colourSwatches);
+  const [colourSearch, setColourSearch] = useState("");
+  const [showColourSearch, setShowColourSearch] = useState(false);
+  const [customColourHex, setCustomColourHex] = useState("#C9A227");
+
+  useEffect(() => {
+    let active = true;
+    fetchAdminMeta()
+      .then((meta) => {
+        if (!active || !meta.colours.length) return;
+        const merged = new Map<string, { name: string; hex: string }>();
+        for (const c of colourSwatches) merged.set(c.name.toLowerCase(), c);
+        for (const c of meta.colours) {
+          if (c.name && c.is_active !== false) {
+            merged.set(c.name.toLowerCase(), { name: c.name, hex: c.hex || "#C9A227" });
+          }
+        }
+        setMetaColours(Array.from(merged.values()));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleConfirmSoldOutToggle = async (targetSoldOut: boolean) => {
     if (!draft?.id || isCreateMode) return;
@@ -217,6 +246,14 @@ function ProductEditor() {
     setPendingAdminCropFile(file);
   };
 
+  const handleColourFileSelected = (files: FileList | null) => {
+    if (!files?.length || !targetColourName || uploading) return;
+    const file = files[0];
+    if (!file) return;
+    setAdminCropMode("colour");
+    setPendingAdminCropFile(file);
+  };
+
   const processCroppedAdminImage = async (croppedFile: File) => {
     setPendingAdminCropFile(null);
     setUploading(true);
@@ -250,6 +287,25 @@ function ProductEditor() {
           toast.success("Product image replaced & uploaded successfully.");
           setTargetReplaceUrl(null);
           setUpdateConfirmImage(null);
+        } else if (adminCropMode === "colour" && targetColourName) {
+          const oldUrl = (draft?.colours || []).find(
+            (c) => c.name.toLowerCase() === targetColourName.toLowerCase()
+          )?.imageUrl;
+          if (oldUrl) {
+            deleteProductImage(oldUrl).catch(() => {});
+          }
+          setDraft((d) =>
+            d
+              ? {
+                  ...d,
+                  colours: (d.colours || []).map((c) =>
+                    c.name.toLowerCase() === targetColourName.toLowerCase() ? { ...c, imageUrl: res.url } : c
+                  ),
+                }
+              : d
+          );
+          toast.success(`Photo uploaded for ${targetColourName}.`);
+          setTargetColourName(null);
         }
       }
     } catch (err: any) {
@@ -258,6 +314,8 @@ function ProductEditor() {
       if (errMsg.includes("session has expired") || errMsg.includes("Unauthorized")) {
         void navigate({ to: "/login" });
       }
+      setTargetColourName(null);
+      setTargetReplaceUrl(null);
     } finally {
       setUploading(false);
     }
@@ -298,6 +356,8 @@ function ProductEditor() {
         deliveryCharge: 0,
         isActive: true,
         soldOut: false,
+        hasColourVariants: false,
+        colours: [],
         images: [],
         variants: isSaree
           ? [{ size: "Standard", available: true, stockQty: 5 }]
@@ -438,7 +498,65 @@ function ProductEditor() {
     if (!d.images || !Array.isArray(d.images) || d.images.length === 0) {
       missing.push("Product Images (at least 1 photo required)");
     }
+    if (d.hasColourVariants && (!d.colours || d.colours.length === 0)) {
+      missing.push("At least 1 Colour (or turn off Colour Availability)");
+    }
     return missing;
+  };
+
+  const currentColours = draft.colours ?? [];
+  const filteredSearchColours = useMemo(() => {
+    const q = colourSearch.trim().toLowerCase();
+    return metaColours.filter((c) => !q || c.name.toLowerCase().includes(q));
+  }, [metaColours, colourSearch]);
+
+  const exactColourMatch = useMemo(() => {
+    const q = colourSearch.trim().toLowerCase();
+    if (!q) return true;
+    return metaColours.some((c) => c.name.toLowerCase() === q);
+  }, [metaColours, colourSearch]);
+
+  const addColourVariant = (name: string, hex: string) => {
+    const cleanName = name.trim().slice(0, 40);
+    if (!cleanName) return;
+    if (currentColours.some((c) => c.name.toLowerCase() === cleanName.toLowerCase())) {
+      toast.info(`${cleanName} is already added.`);
+      return;
+    }
+    const nextColour: ProductColour = {
+      name: cleanName,
+      hex: /^#[0-9a-fA-F]{6}$/.test(hex) ? hex.toUpperCase() : "#C9A227",
+      imageUrl: null,
+      isActive: true,
+      sortOrder: currentColours.length,
+    };
+    set({
+      hasColourVariants: true,
+      colours: [...currentColours, nextColour],
+    });
+    if (!metaColours.some((m) => m.name.toLowerCase() === cleanName.toLowerCase())) {
+      setMetaColours((prev) => [...prev, { name: cleanName, hex: nextColour.hex }]);
+    }
+    setColourSearch("");
+    setShowColourSearch(false);
+    toast.success(`Added colour "${cleanName}".`);
+  };
+
+  const removeColourVariant = (name: string) => {
+    set({
+      colours: currentColours.filter((c) => c.name.toLowerCase() !== name.toLowerCase()),
+    });
+  };
+
+  const removeColourVariantImage = (name: string, imageUrl?: string | null) => {
+    if (imageUrl) {
+      deleteProductImage(imageUrl).catch(() => {});
+    }
+    set({
+      colours: currentColours.map((c) =>
+        c.name.toLowerCase() === name.toLowerCase() ? { ...c, imageUrl: null } : c
+      ),
+    });
   };
 
   const save = async () => {
@@ -469,6 +587,8 @@ function ProductEditor() {
           deliveryCharge: draft.deliveryCharge,
           isActive: draft.isActive,
           soldOut: draft.soldOut,
+          hasColourVariants: Boolean(draft.hasColourVariants),
+          colours: draft.colours ?? [],
           images: draft.images,
           variants: draft.variants,
         });
@@ -487,6 +607,12 @@ function ProductEditor() {
         if (!stored || draft.deliveryCharge !== stored.deliveryCharge) patchPayload["deliveryCharge"] = draft.deliveryCharge;
         if (!stored || draft.isActive !== stored.isActive) patchPayload["isActive"] = draft.isActive;
         if (!stored || draft.soldOut !== stored.soldOut) patchPayload["soldOut"] = draft.soldOut;
+        if (!stored || Boolean(draft.hasColourVariants) !== Boolean(stored.hasColourVariants)) {
+          patchPayload["hasColourVariants"] = Boolean(draft.hasColourVariants);
+        }
+        if (!stored || JSON.stringify(draft.colours ?? []) !== JSON.stringify(stored.colours ?? [])) {
+          patchPayload["colours"] = draft.colours ?? [];
+        }
         if (!stored || JSON.stringify(draft.images) !== JSON.stringify(stored.images)) patchPayload["images"] = draft.images;
         if (!stored || JSON.stringify(draft.variants) !== JSON.stringify(stored.variants)) patchPayload["variants"] = draft.variants;
 
@@ -503,6 +629,8 @@ function ProductEditor() {
         id: result?.id || draft.id,
         category: result?.category || draft.category,
         sub: hasSubCategories ? (result?.sub || draft.sub || "") : "",
+        hasColourVariants: result?.hasColourVariants ?? Boolean(draft.hasColourVariants),
+        colours: Array.isArray(result?.colours) ? result.colours : (draft.colours ?? []),
         images: Array.isArray(result?.images) ? result.images : (draft.images || []),
         variants: Array.isArray(result?.variants) && result.variants.length > 0 ? result.variants : (draft.variants || []),
       };
@@ -1200,6 +1328,260 @@ function ProductEditor() {
             )}
           </Section>
 
+          <Section title="Colour Availability">
+            <div className="flex items-center justify-between rounded-2xl border border-border bg-secondary/30 p-4">
+              <div>
+                <span className="text-sm font-semibold text-foreground">
+                  {draft.hasColourVariants ? "Colour Variants: ON" : "Colour Variants: OFF"}
+                </span>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {draft.hasColourVariants
+                    ? "Customers can pick from the added colours. Colour-specific images are optional."
+                    : "Turn on to add colour variants and optional colour-related photos."}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-label="Toggle colour availability"
+                aria-checked={Boolean(draft.hasColourVariants)}
+                onClick={() => set({ hasColourVariants: !draft.hasColourVariants })}
+                className={`relative inline-flex h-7 w-14 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                  draft.hasColourVariants ? "bg-emerald-600" : "bg-muted-foreground/30"
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                    draft.hasColourVariants ? "translate-x-7" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+
+            {draft.hasColourVariants ? (
+              <div className="space-y-4">
+                {/* Hidden file input for optional colour-related image upload */}
+                <input
+                  id="colourImageUploadInput"
+                  name="colourImageUploadInput"
+                  ref={colourFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  disabled={uploading}
+                  className="hidden"
+                  onChange={(e) => {
+                    handleColourFileSelected(e.target.files);
+                    e.currentTarget.value = "";
+                  }}
+                />
+
+                {/* Colour search bar + "+" icon button */}
+                <div className="space-y-2">
+                  <span className="block text-[0.7rem] font-semibold tracking-[0.1em] text-muted-foreground uppercase">
+                    Add & Search Colours
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                      <input
+                        id="colourSearchInput"
+                        name="colourSearchInput"
+                        type="text"
+                        value={colourSearch}
+                        onFocus={() => setShowColourSearch(true)}
+                        onChange={(e) => {
+                          setColourSearch(e.target.value);
+                          setShowColourSearch(true);
+                        }}
+                        placeholder="Search colour (e.g. Rani Pink, Emerald) or type new..."
+                        className="input pl-10"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      title="Search or add colour"
+                      aria-label="Search or add colour"
+                      onClick={() => {
+                        const q = colourSearch.trim();
+                        if (q && !exactColourMatch) {
+                          addColourVariant(q, customColourHex);
+                        } else if (q && filteredSearchColours.length === 1) {
+                          const match = filteredSearchColours[0]!;
+                          addColourVariant(match.name, match.hex);
+                        } else {
+                          setShowColourSearch((v) => !v);
+                        }
+                      }}
+                      className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-soft transition-transform hover:scale-105 active:scale-95"
+                    >
+                      <Plus className="h-5 w-5" />
+                    </button>
+                  </div>
+
+                  {showColourSearch ? (
+                    <div className="rounded-2xl border border-border bg-background p-3 shadow-soft space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[0.68rem] font-semibold tracking-wider text-muted-foreground uppercase">
+                          {colourSearch.trim() ? "Matching Colours" : "Available Palette"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowColourSearch(false)}
+                          className="text-xs font-medium text-muted-foreground hover:text-foreground"
+                        >
+                          Close
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2 max-h-44 overflow-y-auto">
+                        {filteredSearchColours.map((c) => {
+                          const isAdded = currentColours.some(
+                            (added) => added.name.toLowerCase() === c.name.toLowerCase()
+                          );
+                          return (
+                            <button
+                              key={c.name}
+                              type="button"
+                              onClick={() => addColourVariant(c.name, c.hex)}
+                              className={`inline-flex items-center gap-2 rounded-full border py-1.5 pr-3 pl-2 text-xs transition-colors ${
+                                isAdded
+                                  ? "border-primary bg-primary/10 font-semibold text-primary"
+                                  : "border-border bg-card text-foreground hover:bg-secondary"
+                              }`}
+                            >
+                              <span
+                                className="h-4 w-4 rounded-full border border-border/80 shrink-0"
+                                style={{ backgroundColor: c.hex }}
+                              />
+                              <span>{c.name}</span>
+                              {isAdded ? <Check className="h-3 w-3 text-primary" /> : <Plus className="h-3 w-3 text-muted-foreground" />}
+                            </button>
+                          );
+                        })}
+                        {filteredSearchColours.length === 0 && !colourSearch.trim() ? (
+                          <p className="text-xs text-muted-foreground">Type a colour name to search or add.</p>
+                        ) : null}
+                      </div>
+
+                      {colourSearch.trim() && !exactColourMatch ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/5 p-2.5">
+                          <div className="flex items-center gap-2.5">
+                            <input
+                              type="color"
+                              aria-label="Pick custom colour swatch"
+                              value={customColourHex}
+                              onChange={(e) => setCustomColourHex(e.target.value)}
+                              className="h-7 w-9 cursor-pointer rounded border border-border bg-transparent p-0.5"
+                            />
+                            <span className="text-xs font-medium text-foreground">
+                              Add custom colour <span className="font-bold">"{colourSearch.trim()}"</span>
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => addColourVariant(colourSearch, customColourHex)}
+                            className="inline-flex items-center gap-1 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground shadow-xs"
+                          >
+                            <Plus className="h-3.5 w-3.5" /> Add
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+
+                {/* Added Colour Variants List */}
+                {currentColours.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {currentColours.map((c) => (
+                      <div
+                        key={c.name}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-background p-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className="h-7 w-7 shrink-0 rounded-full border border-border shadow-xs"
+                            style={{ backgroundColor: c.hex }}
+                          />
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-foreground truncate">{c.name}</p>
+                            <p className="text-[0.68rem] text-muted-foreground">
+                              {c.imageUrl ? "Colour photo attached" : "No colour photo (optional)"}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {c.imageUrl ? (
+                            <div className="flex items-center gap-2">
+                              <img
+                                src={c.imageUrl}
+                                alt={c.name}
+                                className="h-12 w-10 rounded-lg border border-border object-cover object-top"
+                              />
+                              <button
+                                type="button"
+                                disabled={uploading}
+                                title={`Change ${c.name} photo`}
+                                onClick={() => {
+                                  setTargetColourName(c.name);
+                                  colourFileInputRef.current?.click();
+                                }}
+                                className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1.5 text-[0.7rem] font-semibold text-foreground hover:bg-secondary disabled:opacity-50"
+                              >
+                                <RefreshCw className="h-3 w-3" /> Change
+                              </button>
+                              <button
+                                type="button"
+                                title={`Remove ${c.name} photo`}
+                                onClick={() => removeColourVariantImage(c.name, c.imageUrl)}
+                                className="grid h-7 w-7 place-items-center rounded-full border border-destructive/30 text-destructive hover:bg-destructive/10"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={uploading}
+                              onClick={() => {
+                                setTargetColourName(c.name);
+                                colourFileInputRef.current?.click();
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-primary/35 bg-primary/10 px-3 py-1.5 text-[0.7rem] font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition-colors disabled:opacity-50"
+                            >
+                              {uploading && targetColourName === c.name ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Upload className="h-3 w-3" />
+                              )}
+                              Upload photo (optional)
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            title={`Remove ${c.name} colour`}
+                            aria-label={`Remove ${c.name}`}
+                            onClick={() => removeColourVariant(c.name)}
+                            className="grid h-8 w-8 place-items-center rounded-full border border-border text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive transition-colors"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 rounded-2xl border border-dashed border-border p-3.5 text-xs text-muted-foreground">
+                    <Palette className="h-4 w-4 shrink-0 text-primary" />
+                    <span>No colours added yet. Search above or click + to add a colour.</span>
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </Section>
+
           <Section title="Pricing">
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Selling price (₹) *">
@@ -1411,13 +1793,20 @@ function ProductEditor() {
       <ImageCropModal
         open={Boolean(pendingAdminCropFile)}
         file={pendingAdminCropFile}
-        title={adminCropMode === "replace" ? "Crop & Adjust Replacement Photo" : "Crop & Adjust Product Photo"}
+        title={
+          adminCropMode === "replace"
+            ? "Crop & Adjust Replacement Photo"
+            : adminCropMode === "colour"
+              ? `Crop & Adjust Photo${targetColourName ? ` — ${targetColourName}` : ""}`
+              : "Crop & Adjust Product Photo"
+        }
         aspectRatio={4 / 5}
         onCropComplete={processCroppedAdminImage}
         onCancel={() => {
           setPendingAdminCropFile(null);
           setAdminCropQueue([]);
           setTargetReplaceUrl(null);
+          setTargetColourName(null);
         }}
       />
       {/* Sold-out Confirmation Dialog */}

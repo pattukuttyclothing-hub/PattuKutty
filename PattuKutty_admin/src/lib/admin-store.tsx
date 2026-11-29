@@ -29,6 +29,16 @@ export type Variant = {
   stockQty?: number;
 };
 
+/** Optional colour variant with optional colour-related image */
+export type ProductColour = {
+  id?: string;
+  name: string;
+  hex: string;
+  imageUrl?: string | null;
+  isActive?: boolean;
+  sortOrder?: number;
+};
+
 /** products + product_images + product_variants, as the admin edits them */
 export type AdminProduct = {
   id: string;
@@ -49,6 +59,10 @@ export type AdminProduct = {
   isActive: boolean;
   /** true when the admin marks the entire product sold out */
   soldOut: boolean;
+  /** true when colour variants are enabled for this product */
+  hasColourVariants?: boolean;
+  /** optional colour variants and optional colour-related images */
+  colours?: ProductColour[];
 
   images: string[];
   variants: Variant[];
@@ -156,8 +170,8 @@ export type AdminOrder = {
   /** Razorpay payment / order reference */
   paymentRef?: string;
   paymentAttemptedAt?: string;
-  /** Blue Dart shipment details — auto-populated when admin enters AWB */
-  shipment?: { partner: string; awb: string; trackingUrl?: string; handedOverAt?: string };
+  /** Courier shipment details — populated when admin enters AWB */
+  shipment?: { partner: string; awb: string; trackingUrl?: string; handedOverAt?: string; expectedDate?: string };
   stage: OrderStage;
   deliveryType: DeliveryType;
   isCustom: boolean;
@@ -190,14 +204,14 @@ export const doorstepStages: { id: OrderStage; label: string; hint: string; admi
     {
       id: "shipped",
       label: "Handed to Delivery Partner",
-      hint: "Picked up by Blue Dart — tracking is live for the customer.",
+      hint: "Handed over to courier with tracking consignment number.",
       adminControlled: true,
     },
     {
       id: "delivered",
       label: "Delivered",
-      hint: "Updated automatically by the delivery partner.",
-      adminControlled: false,
+      hint: "Order successfully delivered to customer.",
+      adminControlled: true,
     },
   ];
 
@@ -733,7 +747,7 @@ export function AdminStoreProvider({ children }: { children: ReactNode }) {
         createAdminReel({
           title: r.title,
           videoUrl: r.videoUrl,
-          productId: r.productId,
+          ...(r.productId ? { productId: r.productId } : {}),
           position: reels.length,
         })
           .then(() => fetchAdminReels())
